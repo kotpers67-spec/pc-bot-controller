@@ -1,0 +1,32 @@
+import os
+from typing import List, Optional
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+class Settings(BaseSettings):
+    telegram_bot_token: str = Field(..., alias="TELEGRAM_BOT_TOKEN")
+    admin_user_ids: List[int] = Field(default_factory=list, alias="ADMIN_USER_IDS")
+    default_workspace: str = Field(default="F:\\", alias="DEFAULT_WORKSPACE")
+    auto_screenshot_on_finish: bool = Field(default=True, alias="AUTO_SCREENSHOT_ON_FINISH")
+    step_poll_interval: float = Field(default=2.0, alias="STEP_POLL_INTERVAL")
+    antigravity_executable_path: Optional[str] = Field(default=None, alias="ANTIGRAVITY_EXECUTABLE_PATH")
+
+    model_config = SettingsConfigDict(
+        env_file=os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore"
+    )
+
+    @field_validator("admin_user_ids", mode="before")
+    @classmethod
+    def parse_admin_ids(cls, v):
+        if isinstance(v, str):
+            parts = [p.strip() for p in v.split(",") if p.strip()]
+            return [int(p) for p in parts]
+        elif isinstance(v, (int, float)):
+            return [int(v)]
+        elif isinstance(v, list):
+            return [int(x) for x in v]
+        return []
+
+settings = Settings()
