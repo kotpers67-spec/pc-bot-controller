@@ -16,6 +16,7 @@ from src.core.config import settings
 from src.bot.handlers import router
 from src.bot.security import SecurityMiddleware
 from src.core.discovery import AntigravityDiscovery
+from src.bot.proxy import resolve_telegram_proxy, create_bot_session
 
 # Setup logging
 log_dir = os.path.join(project_root, "logs")
@@ -32,21 +33,27 @@ logging.basicConfig(
 )
 logger = logging.getLogger("antigravity_bot")
 
+
 async def set_bot_commands(bot: Bot):
     commands = [
         BotCommand(command="start", description="Главное меню и кнопки"),
-        BotCommand(command="launch", description="Запустить Antigravity на ПК"),
-        BotCommand(command="reset", description="Сбросить контекст диалога"),
-        BotCommand(command="new", description="Запустить задачу в новом диалоге"),
+        BotCommand(command="launch", description="Включить Antigravity на ПК"),
+        BotCommand(command="stop", description="Выключить Antigravity на ПК"),
+        BotCommand(command="quota", description="Детальная статистика квот"),
+        BotCommand(command="accounts", description="Выбор активного аккаунта"),
+        BotCommand(command="autorotate", description="Тумблер авто-ротации квот"),
         BotCommand(command="status", description="Статус связи с Antigravity"),
+        BotCommand(command="new", description="Запустить задачу в новом диалоге"),
+        BotCommand(command="reset", description="Сбросить контекст диалога"),
         BotCommand(command="screen", description="Скриншот экрана ПК"),
-        BotCommand(command="cmd", description="Выполнить PowerShell команду"),
         BotCommand(command="metrics", description="Нагрузка CPU, RAM, дисков"),
         BotCommand(command="diff", description="Git изменения в проекте"),
+        BotCommand(command="cmd", description="Выполнить PowerShell команду"),
         BotCommand(command="sessions", description="Список диалогов Antigravity"),
-        BotCommand(command="cancel", description="Остановить текущую задачу")
+        BotCommand(command="cancel", description="Остановить текущую задачу"),
     ]
     await bot.set_my_commands(commands)
+
 
 async def main():
     logger.info("Starting Antigravity Telegram Remote Controller...")
@@ -61,9 +68,14 @@ async def main():
     else:
         logger.warning("Antigravity is not currently running. The bot will poll and auto-connect when it starts.")
 
+    # Resolve proxy configuration (R2)
+    proxy_url = resolve_telegram_proxy()
+    bot_session = create_bot_session(proxy_url)
+
     # Initialize bot and dispatcher
     bot = Bot(
         token=settings.telegram_bot_token,
+        session=bot_session,
         default=DefaultBotProperties(parse_mode=ParseMode.MARKDOWN)
     )
     dp = Dispatcher()
@@ -89,6 +101,7 @@ async def main():
     finally:
         await bot.session.close()
         logger.info("Bot session closed.")
+
 
 if __name__ == "__main__":
     try:

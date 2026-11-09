@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     auto_screenshot_on_finish: bool = Field(default=True, alias="AUTO_SCREENSHOT_ON_FINISH")
     step_poll_interval: float = Field(default=2.0, alias="STEP_POLL_INTERVAL")
     antigravity_executable_path: Optional[str] = Field(default=None, alias="ANTIGRAVITY_EXECUTABLE_PATH")
+    telegram_proxy_url: Optional[str] = Field(default=None, alias="TELEGRAM_PROXY_URL")
 
     model_config = SettingsConfigDict(
         env_file=os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), ".env"),
