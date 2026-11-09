@@ -397,13 +397,20 @@ def get_pc_reboot_confirm_keyboard() -> InlineKeyboardMarkup:
 
 # ----------------- Message Formatters -----------------
 
-def _build_bar(percentage: float, total_blocks: int = 10) -> str:
-    """Строит красивый прогресс-бар из кубиков."""
+def _build_bar(percentage: float, total_blocks: int = 5) -> str:
+    """Строит ультракомпактный прогресс-бар из 5 кубиков, исключающий перенос строк на мобильных."""
     pct = max(0.0, min(100.0, percentage))
     filled = int(round((pct / 100.0) * total_blocks))
     if pct > 0 and filled == 0:
         filled = 1
     return "🟩" * filled + "⬜" * (total_blocks - filled)
+
+
+def _short_time(time_str: str) -> str:
+    """Делает строку времени компактной: '3 ч 54 мин' -> '3ч 54м'."""
+    if not time_str:
+        return "готов"
+    return time_str.replace(" мин", "м").replace(" сек", "с").replace(" дн.", "д").replace(" ч", "ч").replace(" (лимит сброшен)", "готов")
 
 
 def format_quota_message(
@@ -414,73 +421,65 @@ def format_quota_message(
     models_quota: Optional[Dict[str, Any]] = None,
 ) -> str:
     """
-    Форматирует информативное, чистое и легко воспринимаемое сообщение о квотах
-    со 100% реальными данными из Language Server (Gemini и Claude раздельными блоками).
+    Форматирует информативное, компактное сообщение о квотах со 100% реальными данными
+    (шкала не переносится на новую строчку, разделители без тире).
     """
-    rot_status = "🟢 *ВКЛЮЧЕНА* (авто-смена при 429)" if autorot_enabled else "🔴 *ВЫКЛЮЧЕНА* (ручной выбор)"
-    
+    rot_status = "🟢 ВКЛ" if autorot_enabled else "🔴 ВЫКЛ"
     email_display = active_email or "Не определен"
+
     lines = [
-        "📊 *Квоты и лимиты Antigravity*",
-        "────────────────────────────",
-        f"👤 *Активный аккаунт:* `{email_display}`",
-        f"🔁 *Авто-ротация:* {rot_status}\n",
+        "📊 *Квоты Antigravity*",
+        f"👤 Аккаунт: `{email_display}`",
+        f"🔁 Авто-ротация: {rot_status}\n",
     ]
 
-    # Если есть живые данные квот из RPC
     if group_quotas:
         # 1. Gemini группа
         gemini_group = group_quotas.get("gemini")
         if gemini_group:
-            lines.append("🔷 *Google Gemini (Flash & Pro)*")
+            lines.append("🔷 *Google Gemini*")
             if gemini_group.five_hour:
                 b5 = gemini_group.five_hour
-                bar = _build_bar(b5.percentage)
-                reset_text = f"через {b5.time_left_str}" if b5.time_left_seconds and b5.time_left_seconds > 0 else "готов"
-                lines.append(f"  • ⏳ *5-часовой лимит:* `{bar}` *{int(b5.percentage)}%*")
-                lines.append(f"    └ Сброс: `{reset_text}`")
+                bar = _build_bar(b5.percentage, 5)
+                time_s = _short_time(b5.time_left_str)
+                lines.append(f"• 5ч: `{bar}` *{int(b5.percentage)}%* ({time_s})")
             if gemini_group.weekly:
                 bw = gemini_group.weekly
-                bar = _build_bar(bw.percentage)
-                reset_text = f"через {bw.time_left_str}" if bw.time_left_seconds and bw.time_left_seconds > 0 else "готов"
-                lines.append(f"  • 📅 *Недельный лимит:* `{bar}` *{int(bw.percentage)}%*")
-                lines.append(f"    └ Сброс: `{reset_text}`")
+                bar = _build_bar(bw.percentage, 5)
+                time_s = _short_time(bw.time_left_str)
+                lines.append(f"• Неделя: `{bar}` *{int(bw.percentage)}%* ({time_s})")
             lines.append("")
 
         # 2. Claude & GPT группа
         claude_group = group_quotas.get("claude_gpt")
         if claude_group:
-            lines.append("🔶 *Anthropic Claude & GPT*")
+            lines.append("🔶 *Claude & GPT*")
             if claude_group.five_hour:
                 b5 = claude_group.five_hour
-                bar = _build_bar(b5.percentage)
-                reset_text = f"через {b5.time_left_str}" if b5.time_left_seconds and b5.time_left_seconds > 0 else "готов"
-                lines.append(f"  • ⏳ *5-часовой лимит:* `{bar}` *{int(b5.percentage)}%*")
-                lines.append(f"    └ Сброс: `{reset_text}`")
+                bar = _build_bar(b5.percentage, 5)
+                time_s = _short_time(b5.time_left_str)
+                lines.append(f"• 5ч: `{bar}` *{int(b5.percentage)}%* ({time_s})")
             if claude_group.weekly:
                 bw = claude_group.weekly
-                bar = _build_bar(bw.percentage)
-                reset_text = f"через {bw.time_left_str}" if bw.time_left_seconds and bw.time_left_seconds > 0 else "готов"
-                lines.append(f"  • 📅 *Недельный лимит:* `{bar}` *{int(bw.percentage)}%*")
-                lines.append(f"    └ Сброс: `{reset_text}`")
+                bar = _build_bar(bw.percentage, 5)
+                time_s = _short_time(bw.time_left_str)
+                lines.append(f"• Неделя: `{bar}` *{int(bw.percentage)}%* ({time_s})")
             lines.append("")
     else:
-        lines.append("⚠️ *Среда Antigravity выключена или перезапускается.*")
-        lines.append("Для опроса актуальных квот включите среду нажатием кнопки ниже.\n")
+        lines.append("⚠️ *Среда Antigravity выключена.* Включите через кнопку ниже.\n")
 
-    # Список аккаунтов в резерве
     if accounts:
         other_accounts = [a for a in accounts if not (active_email and a.email.lower() == active_email.lower())]
         if other_accounts:
-            lines.append("👥 *Профили в резерве:*")
+            lines.append("👥 *В резерве:*")
             for a in other_accounts:
                 in_cool = (str(a.status).lower() == "cooldown") or bool(a.cooldown_until)
                 if in_cool:
                     _, time_str = format_cooldown_timer(a.cooldown_until)
-                    lines.append(f"  • ⏳ `{a.email}` (сброс {time_str})")
+                    lines.append(f"• ⏳ `{a.email}` ({_short_time(time_str)})")
                 else:
-                    lines.append(f"  • ⚪ `{a.email}` (готов к работе)")
+                    lines.append(f"• ⚪ `{a.email}`")
+            lines.append("")
 
-    lines.append("────────────────────────────")
-    lines.append("💡 *Для смены профиля нажмите «👥 Аккаунты» ниже.*")
+    lines.append("💡 _Для выбора профиля нажмите кнопку ниже_")
     return "\n".join(lines)

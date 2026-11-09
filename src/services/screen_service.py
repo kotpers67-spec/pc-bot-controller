@@ -65,8 +65,9 @@ def take_screenshot() -> bytes:
 def get_system_telemetry() -> str:
     """
     Collects system metrics (CPU %, RAM %, and current timestamp).
+    Returns clean Markdown formatted string.
     """
-    cpu_percent = psutil.cpu_percent(interval=0.3)
+    cpu_percent = psutil.cpu_percent(interval=0.2)
     ram = psutil.virtual_memory()
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -74,8 +75,7 @@ def get_system_telemetry() -> str:
     total_gb = ram.total / (1024 ** 3)
 
     return (
-        f"📊 <b>Системная телеметрия</b>\n"
-        f"⏰ Время: <code>{now_str}</code>\n"
-        f"⚡ Загрузка CPU: <code>{cpu_percent:.1f}%</code>\n"
-        f"💾 RAM: <code>{ram.percent:.1f}%</code> ({used_gb:.1f} / {total_gb:.1f} GB)"
+        f"• ⏰ *Время:* `{now_str}`\n"
+        f"• ⚡ *Загрузка CPU:* `{cpu_percent:.1f}%`\n"
+        f"• 💾 *Оперативная память:* `{ram.percent:.1f}%` (`{used_gb:.1f} / {total_gb:.1f} ГБ`)"
     )

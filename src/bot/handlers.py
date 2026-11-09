@@ -6,13 +6,12 @@ with full PC Remote Control (sound, power, screens, VPN, pranks, security, panic
 import asyncio
 import io
 import logging
-from typing import Optional, Set
-from aiogram import Router, F, Bot
+from typing import Optional
+from aiogram import Router, F
 from aiogram.types import Message, CallbackQuery, BufferedInputFile
 from aiogram.filters import Command, CommandStart
 
 from src.core.config import settings
-from src.core.discovery import AntigravityDiscovery
 from src.core.antigravity_client import AntigravityClient
 from src.core.process_manager import AntigravityProcessManager, ProcessStatus
 from src.core.account_manager import AccountManager
@@ -100,9 +99,7 @@ async def _safe_edit_text(cb: CallbackQuery, text: str, reply_markup=None):
 @router.callback_query(F.data == "menu_main")
 async def cmd_start(event: Message | CallbackQuery):
     text = (
-        "🖥️ *Центр управления ПК и Antigravity*\n"
-        "────────────────────────────\n"
-        "Бот позволяет полноценно управлять компьютером и средой Antigravity с мобильного телефона.\n\n"
+        "🖥️ *Центр управления ПК и Antigravity*\n\n"
         "🔹 *Antigravity:*\n"
         "• Включение и чистое выключение среды\n"
         "• Мониторинг квот Gemini и Claude в реальном времени\n"
@@ -110,9 +107,8 @@ async def cmd_start(event: Message | CallbackQuery):
         "• Управление авто-ротацией при лимитах (429)\n\n"
         "🔹 *Компьютер:*\n"
         "• Статус системы, скриншот монитора, звук, дисплей и питание\n"
-        "• Переключение VPN (Amnezia / Happ), безопасность и сброс\n"
-        "────────────────────────────\n"
-        "Выберите раздел с помощью меню ниже:"
+        "• Переключение VPN (Amnezia / Happ), безопасность и сброс\n\n"
+        "Выберите раздел меню:"
     )
     if isinstance(event, CallbackQuery):
         await event.answer()
@@ -138,14 +134,12 @@ async def show_antigravity_menu(event: Message | CallbackQuery):
     port_str = f"`{status_info.rpc_port}`" if status_info.rpc_port else "—"
 
     text = (
-        "🚀 *Управление средой Antigravity*\n"
-        "────────────────────────────\n"
-        f"• *Состояние:* {state_badge}\n"
-        f"• *Главный процесс (PID):* {pid_str}\n"
-        f"• *Порт ConnectRPC:* {port_str}\n"
-        f"• *Каталог:* `{settings.default_workspace}`\n"
-        "────────────────────────────\n"
-        "Используйте кнопки ниже для включения, остановки или проверки квот:"
+        "🚀 *Управление средой Antigravity*\n\n"
+        f"• Состояние: {state_badge}\n"
+        f"• Главный PID: {pid_str}\n"
+        f"• ConnectRPC порт: {port_str}\n"
+        f"• Каталог: `{settings.default_workspace}`\n\n"
+        "Выберите действие:"
     )
     kb = get_antigravity_keyboard(is_running=status_info.is_running)
     if isinstance(event, CallbackQuery):
@@ -163,17 +157,16 @@ async def handle_launch(event: Message | CallbackQuery):
             await event.answer("🚀 Запускаю Antigravity...", show_alert=False)
             msg = event.message
         else:
-            msg = await event.answer("🚀 *Запускаю Antigravity на ПК...* Пожалуйста, подождите...", parse_mode="Markdown")
+            msg = await event.answer("🚀 *Запускаю Antigravity на ПК...*", parse_mode="Markdown")
 
         proc_mgr = get_process_manager()
         info = await proc_mgr.launch(timeout_sec=30.0)
 
         if info.is_running:
             res_text = (
-                "✅ *Antigravity успешно запущен!*\n"
-                "────────────────────────────\n"
-                f"• *PID:* `{info.main_pid}`\n"
-                f"• *ConnectRPC порт:* `{info.rpc_port}`\n"
+                "✅ *Antigravity успешно запущен!*\n\n"
+                f"• PID: `{info.main_pid}`\n"
+                f"• ConnectRPC порт: `{info.rpc_port}`\n"
                 "Среда полностью готова к работе."
             )
             kb = get_antigravity_keyboard(is_running=True)
@@ -192,8 +185,7 @@ async def handle_launch(event: Message | CallbackQuery):
 @router.callback_query(PowerCallback.filter(F.action == "stop"))
 async def handle_stop_prompt(event: Message | CallbackQuery):
     text = (
-        "⚠️ *Остановка Antigravity*\n"
-        "────────────────────────────\n"
+        "⚠️ *Остановка Antigravity*\n\n"
         "Вы действительно хотите остановить все процессы Antigravity на ПК?"
     )
     kb = get_power_confirm_keyboard()
@@ -233,10 +225,9 @@ async def handle_restart(cb: CallbackQuery):
 
         if info.is_running:
             text = (
-                "✅ *Antigravity успешно перезапущен!*\n"
-                "────────────────────────────\n"
-                f"• *PID:* `{info.main_pid}`\n"
-                f"• *ConnectRPC порт:* `{info.rpc_port}`"
+                "✅ *Antigravity успешно перезапущен!*\n\n"
+                f"• PID: `{info.main_pid}`\n"
+                f"• ConnectRPC порт: `{info.rpc_port}`"
             )
             kb = get_antigravity_keyboard(is_running=True)
         else:
@@ -303,12 +294,11 @@ async def show_accounts(event: Message | CallbackQuery):
     autorot_enabled = account_mgr.is_auto_rotation_enabled()
 
     text = (
-        "👥 *Управление Google-аккаунтами Antigravity*\n"
-        "────────────────────────────\n"
-        "Нажмите на аккаунт в списке для мгновенного переключения:\n\n"
-        "• `✅` — текущий активный профиль\n"
-        "• `⚪` — резервный профиль (готов к работе)\n"
-        "• `⏳` — профиль в кулдауне (лимит исчерпан)"
+        "👥 *Управление Google-аккаунтами*\n\n"
+        "Нажмите на аккаунт для переключения:\n"
+        "• `✅` — активный профиль\n"
+        "• `⚪` — резервный (готов)\n"
+        "• `⏳` — в кулдауне (лимит)"
     )
     kb = get_accounts_keyboard(accounts, active_email=active_email, autorot_enabled=autorot_enabled)
     if isinstance(event, CallbackQuery):
@@ -349,13 +339,11 @@ async def handle_account_select(cb: CallbackQuery, callback_data: AccountCallbac
                 await proc_mgr.restart(timeout_sec=25.0)
 
             await cb.message.answer(
-                f"✅ *Активный аккаунт изменен!*\n"
-                f"• Текущий профиль: `{target_acc.email}`\n"
-                f"Языковой сервер Antigravity обновлен.",
+                f"✅ *Активный аккаунт изменен:*\n`{target_acc.email}`",
                 parse_mode="Markdown",
             )
         else:
-            await cb.message.answer(f"❌ Не удалось переключить аккаунт на `{target_acc.email}`.", parse_mode="Markdown")
+            await cb.message.answer(f"❌ Не удалось переключить на `{target_acc.email}`.", parse_mode="Markdown")
 
         # Обновить список
         accounts = await account_mgr.list_accounts()
@@ -386,16 +374,13 @@ async def toggle_autorotation(event: Message | CallbackQuery):
 
     status_badge = "🟢 *ВКЛЮЧЕНА*" if new_state else "🔴 *ВЫКЛЮЧЕНА*"
     desc = (
-        "При достижении лимита (`HTTP 429` / `RESOURCE_EXHAUSTED`) бот автоматически "
-        "переключит профиль на следующий готовый."
+        "При исчерпании лимита (HTTP 429) бот автоматически переключит аккаунт на резервный."
         if new_state
-        else "Авто-смена отключена. При исчерпании лимита бот пришлет уведомление "
-        "для ручного выбора профиля."
+        else "Авто-ротация выключена. При лимите 429 бот пришлет алерт для ручного выбора."
     )
     text = (
-        "🔁 *Автоматическая ротация аккаунтов*\n"
-        "────────────────────────────\n"
-        f"• *Состояние:* {status_badge}\n\n"
+        "🔁 *Автоматическая ротация аккаунтов*\n\n"
+        f"• Состояние: {status_badge}\n\n"
         f"{desc}"
     )
     kb = get_autorotate_keyboard(new_state)
@@ -427,14 +412,11 @@ async def cmd_pc_status(event: Message | CallbackQuery):
     ag_str = f"🟢 Запущен (PID {antigravity_status.main_pid})" if antigravity_status.is_running else "🔴 Выключен"
 
     text = (
-        "📊 *Состояние компьютера и служб*\n"
-        "────────────────────────────\n"
+        "📊 *Состояние компьютера*\n\n"
         f"{telemetry}\n"
         f"• 🔊 *Звук:* `{vol}%` ({'🔇 Заглушен' if is_mute else 'Включен'})\n"
-        f"• 🛡️ *VPN:* {'🟢 Активен' if vpn_info.get('is_connected') else '🔴 Выключен'} "
-        f"(`{vpn_info.get('ip', 'N/A')}`)\n"
-        f"• 🚀 *Antigravity:* {ag_str}\n"
-        "────────────────────────────"
+        f"• 🛡️ *VPN:* {'🟢 Активен' if vpn_info.get('is_connected') else '🔴 Выключен'} (`{vpn_info.get('ip', 'N/A')}`)\n"
+        f"• 🚀 *Antigravity:* {ag_str}"
     )
     if isinstance(event, CallbackQuery):
         await _safe_edit_text(event, text, reply_markup=get_main_menu_keyboard())
@@ -452,14 +434,14 @@ async def cmd_screenshot(event: Message | CallbackQuery):
 
     wait_msg = None
     if isinstance(event, Message):
-        wait_msg = await event.answer("📸 *Захватываю монитор ПК...*", parse_mode="Markdown")
+        wait_msg = await event.answer("📸 *Захватываю экран ПК...*", parse_mode="Markdown")
 
     try:
-        shot_bytes = screen_service.capture_screen_to_bytes()
-        photo = BufferedInputFile(shot_bytes, filename="pc_monitor.png")
+        shot_bytes = screen_service.take_screenshot()
+        photo = BufferedInputFile(shot_bytes, filename="pc_monitor.jpg")
 
         telemetry = screen_service.get_system_telemetry()
-        caption = f"📸 *Экран ПК в реальном времени*\n{telemetry}"
+        caption = f"📸 *Экран ПК*\n{telemetry}"
 
         target = event.message if isinstance(event, CallbackQuery) and event.message else event
         await target.answer_photo(photo, caption=caption, parse_mode="Markdown")
@@ -486,11 +468,9 @@ async def show_audio_menu(event: Message | CallbackQuery):
     vol = system_service.get_volume()
     is_mute = system_service.is_muted()
     text = (
-        "🔊 *Управление громкостью ПК*\n"
-        "────────────────────────────\n"
-        f"• *Текущая громкость:* `{vol}%`\n"
-        f"• *Режим:* {'🔇 Заглушен (Mute)' if is_mute else '🔊 Активен'}\n\n"
-        "Используйте кнопки для быстрой регулировки:"
+        "🔊 *Управление звуком ПК*\n\n"
+        f"• Громкость: `{vol}%`\n"
+        f"• Режим: {'🔇 Заглушен' if is_mute else '🔊 Включен'}"
     )
     kb = get_audio_keyboard(is_muted=is_mute)
     if isinstance(event, CallbackQuery):
@@ -501,19 +481,24 @@ async def show_audio_menu(event: Message | CallbackQuery):
 
 @router.callback_query(F.data == "cmd:vol_up")
 async def audio_vol_up(cb: CallbackQuery):
-    system_service.adjust_volume(10)
+    cur = system_service.get_volume()
+    system_service.set_volume(min(100, cur + 10))
+    await cb.answer(f"Громкость: {system_service.get_volume()}%")
     await show_audio_menu(cb)
 
 
 @router.callback_query(F.data == "cmd:vol_down")
 async def audio_vol_down(cb: CallbackQuery):
-    system_service.adjust_volume(-10)
+    cur = system_service.get_volume()
+    system_service.set_volume(max(0, cur - 10))
+    await cb.answer(f"Громкость: {system_service.get_volume()}%")
     await show_audio_menu(cb)
 
 
 @router.callback_query(F.data == "cmd:mute_toggle")
 async def audio_mute_toggle(cb: CallbackQuery):
-    system_service.toggle_mute()
+    is_mute = system_service.toggle_mute()
+    await cb.answer("🔇 Звук заглушен" if is_mute else "🔊 Звук включен")
     await show_audio_menu(cb)
 
 
@@ -525,12 +510,11 @@ async def show_power_menu(event: Message | CallbackQuery):
     if isinstance(event, CallbackQuery):
         await event.answer()
     text = (
-        "🖥️ *Экран и питание компьютера*\n"
-        "────────────────────────────\n"
-        "• Включение и выключение дисплея\n"
+        "🖥️ *Экран и питание ПК*\n\n"
+        "• Включение / погашение дисплея\n"
         "• Блокировка рабочего стола (Win+L)\n"
         "• Перевод в спящий режим\n"
-        "• Безопасная перезагрузка и выключение ПК"
+        "• Перезагрузка и выключение ПК"
     )
     kb = get_pc_power_keyboard()
     if isinstance(event, CallbackQuery):
@@ -541,13 +525,13 @@ async def show_power_menu(event: Message | CallbackQuery):
 
 @router.callback_query(F.data == "sys_screen_off")
 async def handle_screen_off(cb: CallbackQuery):
-    system_service.turn_off_screen()
+    system_service.turn_off_display()
     await cb.answer("🌙 Экран погашен")
 
 
 @router.callback_query(F.data == "sys_screen_on")
 async def handle_screen_on(cb: CallbackQuery):
-    system_service.turn_on_screen()
+    system_service.turn_on_display()
     await cb.answer("🔆 Экран включен")
 
 
@@ -566,14 +550,14 @@ async def handle_sleep(cb: CallbackQuery):
 @router.callback_query(F.data == "sys_shutdown_confirm")
 async def handle_shutdown_confirm(cb: CallbackQuery):
     await cb.answer()
-    text = "🛑 *Выключение компьютера*\nВы действительно хотите полностью выключить ПК?"
+    text = "🛑 *Выключение компьютера*\nВы действительно хотите выключить ПК?"
     await _safe_edit_text(cb, text, reply_markup=get_pc_shutdown_confirm_keyboard())
 
 
 @router.callback_query(F.data == "sys_shutdown_execute")
 async def handle_shutdown_execute(cb: CallbackQuery):
     await cb.answer("🛑 Компьютер выключается...", show_alert=True)
-    system_service.shutdown_pc(timeout=10)
+    system_service.shutdown_pc()
 
 
 @router.callback_query(F.data == "sys_reboot_confirm")
@@ -586,7 +570,7 @@ async def handle_reboot_confirm(cb: CallbackQuery):
 @router.callback_query(F.data == "sys_reboot_execute")
 async def handle_reboot_execute(cb: CallbackQuery):
     await cb.answer("🔄 Компьютер перезагружается...", show_alert=True)
-    system_service.reboot_pc(timeout=10)
+    system_service.reboot_pc()
 
 
 # --- VPN ---
@@ -600,13 +584,11 @@ async def show_vpn_menu(event: Message | CallbackQuery):
     vpn_info = await vpn_service.get_vpn_info_async()
     is_conn = vpn_info.get("is_connected", False)
     text = (
-        "🌐 *Управление VPN-подключениями*\n"
-        "────────────────────────────\n"
-        f"• *Статус:* {'🟢 Подключен' if is_conn else '🔴 Отключен'}\n"
-        f"• *Провайдер:* `{vpn_info.get('active_provider') or 'Не активен'}`\n"
-        f"• *Внешний IP:* `{vpn_info.get('ip', 'N/A')}`\n"
-        f"• *Страна:* `{vpn_info.get('country', 'N/A')}`\n"
-        "────────────────────────────"
+        "🌐 *Управление VPN*\n\n"
+        f"• Статус: {'🟢 Подключен' if is_conn else '🔴 Отключен'}\n"
+        f"• Провайдер: `{vpn_info.get('active_provider') or 'Нет'}`\n"
+        f"• Внешний IP: `{vpn_info.get('ip', 'N/A')}`\n"
+        f"• Страна: `{vpn_info.get('country', 'N/A')}`"
     )
     kb = get_vpn_keyboard(
         is_connected=is_conn,
@@ -622,21 +604,21 @@ async def show_vpn_menu(event: Message | CallbackQuery):
 @router.callback_query(F.data == "vpn_server_1")
 async def handle_vpn_amnezia(cb: CallbackQuery):
     await cb.answer("Включаю Amnezia VPN...")
-    await vpn_service.switch_vpn_server("server_1")
+    await vpn_service.connect_amnezia_async()
     await show_vpn_menu(cb)
 
 
 @router.callback_query(F.data == "vpn_server_happ")
 async def handle_vpn_happ(cb: CallbackQuery):
     await cb.answer("Включаю Happ VPN...")
-    await vpn_service.switch_vpn_server("server_happ")
+    await vpn_service.connect_happ_async()
     await show_vpn_menu(cb)
 
 
 @router.callback_query(F.data == "vpn_disconnect_all")
 async def handle_vpn_disconnect(cb: CallbackQuery):
-    await cb.answer("Отключаю все VPN...")
-    await vpn_service.disconnect_vpn()
+    await cb.answer("Отключаю VPN...")
+    await vpn_service.disconnect_all_vpns_async()
     await show_vpn_menu(cb)
 
 
@@ -648,14 +630,13 @@ async def show_prank_menu(event: Message | CallbackQuery):
     if isinstance(event, CallbackQuery):
         await event.answer()
     text = (
-        "🎭 *Шуточные эффекты и симуляции*\n"
-        "────────────────────────────\n"
+        "🎭 *Шуточные эффекты и симуляции*\n\n"
         "• 💀 Fake BSOD (синий экран смерти)\n"
-        "• 🐢 Жуткие лаги и зависания курсора\n"
-        "• 🔄 Переворот изображения экрана на 180°\n"
+        "• 🐢 Жуткие лаги курсора и ввода\n"
+        "• 🔄 Переворот экрана на 180°\n"
         "• 🪟 Бесконечный экран обновления Windows\n"
         "• 🔀 Инверсия осей мыши\n\n"
-        "⚠️ *Все эффекты мгновенно отменяются кнопкой «СБРОСИТЬ ВСЁ».*"
+        "💡 _Любой эффект сбрасывается кнопкой «СБРОСИТЬ ВСЁ»_"
     )
     kb = get_prank_keyboard()
     if isinstance(event, CallbackQuery):
@@ -666,8 +647,8 @@ async def show_prank_menu(event: Message | CallbackQuery):
 
 @router.callback_query(F.data == "bsod_start")
 async def prank_bsod_start(cb: CallbackQuery):
-    bsod_service.start_bsod()
-    await cb.answer("💀 BSOD запущен на экране!", show_alert=True)
+    ok = bsod_service.start_bsod()
+    await cb.answer("💀 Fake BSOD запущен!" if ok else "⚠️ BSOD уже активен", show_alert=True)
 
 
 @router.callback_query(F.data == "bsod_stop")
@@ -678,50 +659,50 @@ async def prank_bsod_stop(cb: CallbackQuery):
 
 @router.callback_query(F.data == "lag_start")
 async def prank_lag_start(cb: CallbackQuery):
-    lag_service.start_lags()
-    await cb.answer("🐢 Симуляция лагов запущена!", show_alert=True)
+    ok = lag_service.start_fake_lag(duration=180.0)
+    await cb.answer("🐢 Симуляция лагов запущена!" if ok else "⚠️ Лаги уже активны", show_alert=True)
 
 
 @router.callback_query(F.data == "lag_stop")
 async def prank_lag_stop(cb: CallbackQuery):
-    lag_service.stop_lags()
+    lag_service.stop_fake_lag()
     await cb.answer("⚡ Лаги отключены")
 
 
 @router.callback_query(F.data == "screen_flip_start")
 async def prank_flip_start(cb: CallbackQuery):
-    screen_flip_service.flip_screen_180()
-    await cb.answer("🔄 Экран перевернут на 180°!", show_alert=True)
+    ok = screen_flip_service.flip_screen_180(duration=60.0)
+    await cb.answer("🔄 Экран перевернут на 180°!" if ok else "❌ Ошибка поворота дисплея", show_alert=True)
 
 
 @router.callback_query(F.data == "screen_flip_stop")
 async def prank_flip_stop(cb: CallbackQuery):
-    screen_flip_service.reset_screen()
+    screen_flip_service.restore_screen_orientation()
     await cb.answer("⬆️ Экран возвращен в норму")
 
 
 @router.callback_query(F.data == "update_prank_start")
 async def prank_update_start(cb: CallbackQuery):
-    update_prank_service.start_update_screen()
-    await cb.answer("🪟 Экран обновления Windows запущен!", show_alert=True)
+    ok = update_prank_service.start_fake_update(duration=180.0)
+    await cb.answer("🪟 Экран обновления запущен!" if ok else "⚠️ Уже запущен", show_alert=True)
 
 
 @router.callback_query(F.data == "update_prank_stop")
 async def prank_update_stop(cb: CallbackQuery):
-    update_prank_service.stop_update_screen()
+    update_prank_service.stop_fake_update()
     await cb.answer("🛑 Экран обновления закрыт")
 
 
 @router.callback_query(F.data == "mouse_prank_start")
 async def prank_mouse_start(cb: CallbackQuery):
-    mouse_prank_service.start_mouse_inversion()
-    await cb.answer("🔀 Инверсия мыши активирована!", show_alert=True)
+    ok = mouse_prank_service.start_invert_mouse(duration=60.0)
+    await cb.answer("🔀 Инверсия мыши активирована!" if ok else "⚠️ Уже активна", show_alert=True)
 
 
 @router.callback_query(F.data == "mouse_prank_stop")
 async def prank_mouse_stop(cb: CallbackQuery):
-    mouse_prank_service.stop_mouse_inversion()
-    await cb.answer("⚡ Мышь работает в штатном режиме")
+    mouse_prank_service.stop_invert_mouse()
+    await cb.answer("⚡ Мышь в штатном режиме")
 
 
 # --- Безопасность и блокировка ввода ---
@@ -731,10 +712,10 @@ async def prank_mouse_stop(cb: CallbackQuery):
 async def show_security_menu(event: Message | CallbackQuery):
     if isinstance(event, CallbackQuery):
         await event.answer()
+    is_locked = system_service.is_input_locked()
     text = (
-        "🔒 *Безопасность и блокировка ввода*\n"
-        "────────────────────────────\n"
-        "Позволяет полностью заблокировать мышь и клавиатуру на компьютере от посторонних."
+        "🔒 *Безопасность и блокировка*\n\n"
+        f"• Блокировка мыши и клавиатуры: {'🔴 ВКЛЮЧЕНА' if is_locked else '🟢 ОТКЛЮЧЕНА'}"
     )
     kb = get_security_keyboard()
     if isinstance(event, CallbackQuery):
@@ -745,14 +726,16 @@ async def show_security_menu(event: Message | CallbackQuery):
 
 @router.callback_query(F.data == "sys_lock_input")
 async def handle_lock_input(cb: CallbackQuery):
-    system_service.block_input(True)
-    await cb.answer("🔒 Ввод мыши и клавиатуры заблокирован!", show_alert=True)
+    system_service.lock_input(duration=300)
+    await cb.answer("🔒 Мышь и клавиатура заблокированы на 5 минут!", show_alert=True)
+    await show_security_menu(cb)
 
 
 @router.callback_query(F.data == "sys_unlock_input")
 async def handle_unlock_input(cb: CallbackQuery):
-    system_service.block_input(False)
+    system_service.unlock_input()
     await cb.answer("🔓 Ввод разблокирован!", show_alert=True)
+    await show_security_menu(cb)
 
 
 # --- 🚨 Паника: СБРОСИТЬ ВСЁ ---
@@ -765,13 +748,13 @@ async def handle_panic_button(event: Message | CallbackQuery):
 
     panic_service.cancel_all_effects()
     text = (
-        "🚨 *СБРОС ВСЕХ ВОЗДЕЙСТВИЙ ВЫПОЛНЕН*\n"
-        "────────────────────────────\n"
-        "• 🖥️ Дисплей: *ВКЛЮЧЕН*\n"
-        "• 🔓 Ввод: *РАЗБЛОКИРОВАН* (мышь и клавиатура активны)\n"
-        "• 💀 Fake BSOD: *ЗАКРЫТ*\n"
-        "• ⚡ Лаги и шутки: *СНЯТЫ*\n"
-        "• 🔊 Звук: *ВКЛЮЧЕН*\n\n"
+        "🚨 *СБРОС ВСЕХ ЭФФЕКТОВ ВЫПОЛНЕН*\n\n"
+        "• Дисплей: *ВКЛЮЧЕН*\n"
+        "• Ввод: *РАЗБЛОКИРОВАН*\n"
+        "• Fake BSOD: *ЗАКРЫТ*\n"
+        "• Лаги: *СНЯТЫ*\n"
+        "• Мышь: *В НОРМЕ*\n"
+        "• Звук: *ВКЛЮЧЕН*\n\n"
         "Компьютер переведен в штатный режим."
     )
     if isinstance(event, CallbackQuery):
@@ -808,12 +791,10 @@ async def cmd_run_cmd(message: Message):
 @router.message(F.text)
 async def handle_text_blocked(message: Message):
     if message.text.startswith("/"):
-        return  # Неизвестная команда
+        return
 
     text = (
-        "ℹ️ *Отправка задач в чат Antigravity через бота отключена.*\n"
-        "────────────────────────────\n"
-        "Вы можете использовать быстрые кнопки меню ниже для управления компьютером "
-        "и средой Antigravity."
+        "ℹ️ *Отправка задач в чат Antigravity отключена.*\n\n"
+        "Используйте кнопки меню внизу для управления компьютером и средой Antigravity."
     )
     await message.answer(text, parse_mode="Markdown", reply_markup=get_main_reply_keyboard())
