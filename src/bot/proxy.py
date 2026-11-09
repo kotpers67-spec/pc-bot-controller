@@ -7,8 +7,9 @@ from src.core.config import settings
 
 logger = logging.getLogger(__name__)
 
-# Known local proxy ports for V2Ray / Xray / Clash
+# Known local proxy ports for ByeDPI / V2Ray / Xray / Clash
 LOCAL_PROXY_CANDIDATES = [
+    ("127.0.0.1", 10800, "socks5://127.0.0.1:10800", "SOCKS5 (ByeDPI/Local)"),
     ("127.0.0.1", 10808, "socks5://127.0.0.1:10808", "SOCKS5 (V2Ray/Xray)"),
     ("127.0.0.1", 7890, "http://127.0.0.1:7890", "HTTP (Clash/Mihomo)"),
 ]

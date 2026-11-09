@@ -36,21 +36,17 @@ logger = logging.getLogger("antigravity_bot")
 
 async def set_bot_commands(bot: Bot):
     commands = [
-        BotCommand(command="start", description="Главное меню и кнопки"),
-        BotCommand(command="launch", description="Включить Antigravity на ПК"),
-        BotCommand(command="stop", description="Выключить Antigravity на ПК"),
-        BotCommand(command="quota", description="Детальная статистика квот"),
-        BotCommand(command="accounts", description="Выбор активного аккаунта"),
-        BotCommand(command="autorotate", description="Тумблер авто-ротации квот"),
-        BotCommand(command="status", description="Статус связи с Antigravity"),
-        BotCommand(command="new", description="Запустить задачу в новом диалоге"),
-        BotCommand(command="reset", description="Сбросить контекст диалога"),
-        BotCommand(command="screen", description="Скриншот экрана ПК"),
-        BotCommand(command="metrics", description="Нагрузка CPU, RAM, дисков"),
-        BotCommand(command="diff", description="Git изменения в проекте"),
-        BotCommand(command="cmd", description="Выполнить PowerShell команду"),
-        BotCommand(command="sessions", description="Список диалогов Antigravity"),
-        BotCommand(command="cancel", description="Остановить текущую задачу"),
+        BotCommand(command="start", description="Главное меню и пульт"),
+        BotCommand(command="antigravity", description="Управление Antigravity"),
+        BotCommand(command="launch", description="Включить Antigravity"),
+        BotCommand(command="stop", description="Выключить Antigravity"),
+        BotCommand(command="quota", description="Статистика квот и лимитов"),
+        BotCommand(command="accounts", description="Выбор Google-аккаунта"),
+        BotCommand(command="autorotate", description="Тумблер авто-ротации"),
+        BotCommand(command="status", description="Состояние ПК и служб"),
+        BotCommand(command="screen", description="Снимок экрана монитора"),
+        BotCommand(command="cmd", description="Выполнить команду PowerShell"),
+        BotCommand(command="panic", description="Сбросить всё (Паника)"),
     ]
     await bot.set_my_commands(commands)
 

@@ -1,322 +1,262 @@
+"""
+Telegram Bot Handlers Module.
+Combines Antigravity management (processes, accounts, live quotas, auto-rotation)
+with full PC Remote Control (sound, power, screens, VPN, pranks, security, panic button).
+"""
 import asyncio
+import io
 import logging
-from typing import Set, Dict, Optional
+from typing import Optional, Set
 from aiogram import Router, F, Bot
-from aiogram.filters import Command, CommandStart
 from aiogram.types import Message, CallbackQuery, BufferedInputFile
+from aiogram.filters import Command, CommandStart
+
+from src.core.config import settings
+from src.core.discovery import AntigravityDiscovery
 from src.core.antigravity_client import AntigravityClient
 from src.core.process_manager import AntigravityProcessManager, ProcessStatus
 from src.core.account_manager import AccountManager
-from src.core.system_tools import SystemTools
-from src.bot.live_reporter import LiveReporter
+from src.services import (
+    system_service,
+    screen_service,
+    vpn_service,
+    panic_service,
+    bsod_service,
+    lag_service,
+    mouse_prank_service,
+    screen_flip_service,
+    update_prank_service,
+)
 from src.bot.keyboards import (
-    get_running_task_keyboard,
-    get_completed_task_keyboard,
-    get_main_menu_keyboard,
     get_main_reply_keyboard,
-    get_disconnected_menu_keyboard,
-    get_power_keyboard,
+    get_main_menu_keyboard,
+    get_antigravity_keyboard,
     get_power_confirm_keyboard,
     get_autorotate_keyboard,
     get_accounts_keyboard,
     get_quota_keyboard,
+    get_pc_power_keyboard,
+    get_audio_keyboard,
+    get_vpn_keyboard,
+    get_prank_keyboard,
+    get_security_keyboard,
+    get_pc_shutdown_confirm_keyboard,
+    get_pc_reboot_confirm_keyboard,
     format_quota_message,
     PowerCallback,
     AutoRotCallback,
     AccountCallback,
     QuotaCallback,
 )
-from src.core.config import settings
 
 logger = logging.getLogger(__name__)
 router = Router(name="main_router")
 
-# Track active tracking tasks so they can be cancelled if needed
-_active_trackers: Dict[str, asyncio.Task] = {}
-
-# Users who requested a context reset / new session for their next prompt
-_force_new_session_users: Set[int] = set()
-
-
-_client_instance: Optional[AntigravityClient] = None
-_process_manager_instance: Optional[AntigravityProcessManager] = None
-_account_manager_instance: Optional[AccountManager] = None
-
-
-def get_client() -> AntigravityClient:
-    global _client_instance
-    if _client_instance is None:
-        _client_instance = AntigravityClient()
-    return _client_instance
+# Global Singletons
+_process_manager: Optional[AntigravityProcessManager] = None
+_account_manager: Optional[AccountManager] = None
+_antigravity_client: Optional[AntigravityClient] = None
+_action_lock = asyncio.Lock()
 
 
 def get_process_manager() -> AntigravityProcessManager:
-    global _process_manager_instance
-    if _process_manager_instance is None:
-        _process_manager_instance = AntigravityProcessManager()
-    return _process_manager_instance
+    global _process_manager
+    if _process_manager is None:
+        _process_manager = AntigravityProcessManager()
+    return _process_manager
 
 
 def get_account_manager() -> AccountManager:
-    global _account_manager_instance
-    if _account_manager_instance is None:
-        _account_manager_instance = AccountManager()
-    return _account_manager_instance
+    global _account_manager
+    if _account_manager is None:
+        _account_manager = AccountManager()
+    return _account_manager
 
 
-async def _is_task_running(client: AntigravityClient) -> bool:
-    """Checks whether an Antigravity task is currently in progress."""
-    if _active_trackers:
-        for t in _active_trackers.values():
-            if not t.done():
-                return True
+def get_client() -> AntigravityClient:
+    global _antigravity_client
+    if _antigravity_client is None:
+        _antigravity_client = AntigravityClient()
+    return _antigravity_client
+
+
+async def _safe_edit_text(cb: CallbackQuery, text: str, reply_markup=None):
+    """Безопасное редактирование текста сообщения."""
     try:
-        active_cid = await client.get_latest_active_cascade_id()
-        if active_cid:
-            summaries = await client.get_all_trajectories()
-            info = summaries.get(active_cid, {})
-            if "RUNNING" in info.get("status", ""):
-                return True
-    except Exception:
-        pass
-    return False
+        if cb.message:
+            await cb.message.edit_text(text, parse_mode="Markdown", reply_markup=reply_markup)
+    except Exception as e:
+        if "is not modified" not in str(e).lower():
+            logger.debug("safe_edit_text error: %s", e)
 
 
-# ----------------- Command Handlers -----------------
+# ---------------------------------------------------------------------------
+# Команда /start и Главное меню
+# ---------------------------------------------------------------------------
 
 @router.message(CommandStart())
-async def cmd_start(message: Message):
-    text = (
-        "👋 *Привет! Я удалённый пульт управления Antigravity на твоём ПК.*\n\n"
-        "С моей помощью ты можешь ставить задачи агенту, следить за прогрессом в реальном времени, "
-        "управлять квотами, аккаунтами и питанием среды прямо с телефона.\n\n"
-        "📌 *Быстрые кнопки внизу экрана доступны всегда!*\n\n"
-        "• Просто напиши задачу сообщением — я передам её в Antigravity.\n"
-        "• `🚀 Новая задача` или `/new <текст>` — запустить в новом диалоге.\n"
-        "• `🔄 Сброс контекста` или `/reset` — отвязать текущую сессию.\n"
-        "• `📊 Статус` или `/status` — проверить статус связи с IDE.\n"
-        "• `📈 Квоты и лимиты` или `/quota` — остаток квот и таймеры кулдауна.\n"
-        "• `👥 Аккаунты` или `/accounts` — список и ручная смена профиля в 1 клик.\n"
-        "• `🔁 Авто-ротация` или `/autorotate` — тумблер автоматической смены при 429.\n"
-        "• `/launch` и `/stop` — удаленное включение и выключение Antigravity на ПК.\n"
-        "• `📸 Скриншот` или `/screen` — снимок экрана ПК в реальном времени.\n"
-        "• `💻 Нагрузка ПК` или `/metrics` — мониторинг ресурсов.\n"
-        "• `📄 Git Diff` или `/diff` — изменения в Git.\n"
-        "• `/cmd <команда>` — выполнить PowerShell-команду на ПК.\n"
-        "• `/cancel` — остановить выполнение текущей задачи."
-    )
-    await message.answer(text, parse_mode="Markdown", reply_markup=get_main_reply_keyboard())
-    await message.answer("Выберите действие или просто напишите задачу сообщением:", reply_markup=get_main_menu_keyboard())
-
-
 @router.message(Command("help"))
-async def cmd_help(message: Message):
-    await cmd_start(message)
-
-
-@router.message(Command("reset"))
-@router.message(F.text == "🔄 Сброс контекста")
-async def cmd_reset_context(message: Message):
-    if message.from_user:
-        _force_new_session_users.add(message.from_user.id)
+@router.message(Command("menu"))
+@router.callback_query(F.data == "menu_main")
+async def cmd_start(event: Message | CallbackQuery):
     text = (
-        "🔄 *Контекст диалога успешно сброшен!*\n\n"
-        "Связь с предыдущей сессией очищена. Ваша следующая задача начнётся "
-        "с чистого листа в новом изолированном диалоге Antigravity."
+        "🖥️ *Центр управления ПК и Antigravity*\n"
+        "────────────────────────────\n"
+        "Бот позволяет полноценно управлять компьютером и средой Antigravity с мобильного телефона.\n\n"
+        "🔹 *Antigravity:*\n"
+        "• Включение и чистое выключение среды\n"
+        "• Мониторинг квот Gemini и Claude в реальном времени\n"
+        "• Быстрое переключение Google-аккаунтов в 1 клик\n"
+        "• Управление авто-ротацией при лимитах (429)\n\n"
+        "🔹 *Компьютер:*\n"
+        "• Статус системы, скриншот монитора, звук, дисплей и питание\n"
+        "• Переключение VPN (Amnezia / Happ), безопасность и сброс\n"
+        "────────────────────────────\n"
+        "Выберите раздел с помощью меню ниже:"
     )
-    await message.answer(text, parse_mode="Markdown", reply_markup=get_main_reply_keyboard())
+    if isinstance(event, CallbackQuery):
+        await event.answer()
+        await _safe_edit_text(event, text, reply_markup=get_main_menu_keyboard())
+    else:
+        await event.answer(text, parse_mode="Markdown", reply_markup=get_main_reply_keyboard())
+        await event.answer("📌 *Интерактивное меню:*", parse_mode="Markdown", reply_markup=get_main_menu_keyboard())
 
 
-@router.message(F.text == "🚀 Новая задача")
-async def btn_new_task_prompt(message: Message):
-    if message.from_user:
-        _force_new_session_users.add(message.from_user.id)
-    await message.answer(
-        "🚀 *Режим новой задачи включен!*\n\n"
-        "Напишите текст вашей задачи следующим сообщением — она будет запущена "
-        "в отдельном чистом контексте Antigravity.",
-        parse_mode="Markdown",
-        reply_markup=get_main_reply_keyboard()
-    )
+# ---------------------------------------------------------------------------
+# Antigravity: Питание, Квоты, Аккаунты, Ротация
+# ---------------------------------------------------------------------------
 
-
-@router.message(Command("status"))
-@router.message(F.text == "📊 Статус")
-async def cmd_status(message: Message):
+@router.message(Command("antigravity"))
+@router.message(F.text == "🚀 Antigravity")
+@router.callback_query(F.data == "menu_antigravity")
+async def show_antigravity_menu(event: Message | CallbackQuery):
     proc_mgr = get_process_manager()
     status_info = await proc_mgr.get_status()
 
-    if status_info.status == ProcessStatus.STOPPED:
-        await message.answer(
-            "⚠️ *Antigravity выключен на ПК.*\n"
-            "Вы можете включить среду удаленно с помощью кнопки ниже:",
-            parse_mode="Markdown",
-            reply_markup=get_power_keyboard(is_running=False),
-        )
-        return
-
-    client = get_client()
-    active_cid = None
-    status_str = "Простаивает (готов к задачам)"
-    title_str = "Нет активного диалога"
-
-    try:
-        active_cid = await client.get_latest_active_cascade_id()
-        if active_cid:
-            summaries = await client.get_all_trajectories()
-            info = summaries.get(active_cid, {})
-            status_code = info.get("status", "")
-            status_str = "⚡ Выполняет задачу..." if "RUNNING" in status_code else "Ожидает команды"
-            title_str = info.get("annotations", {}).get("title") or info.get("summary", "")[:50] or active_cid
-    except Exception as e:
-        logger.debug("Failed to query cascades: %s", e)
-
-    is_reset = message.from_user and message.from_user.id in _force_new_session_users
-    context_mode = "Чистый лист (новая сессия)" if is_reset else f"Активный: {title_str}"
+    state_badge = "🟢 ЗАПУЩЕН" if status_info.is_running else "🔴 ОСТАНОВЛЕН"
+    pid_str = f"`{status_info.main_pid}`" if status_info.main_pid else "—"
+    port_str = f"`{status_info.rpc_port}`" if status_info.rpc_port else "—"
 
     text = (
-        f"🟢 *Antigravity подключен!*\n\n"
-        f"• *Статус процесса:* `{status_info.status.value}`\n"
-        f"• *Главный PID:* `{status_info.main_pid}`\n"
-        f"• *Language Server PID:* `{status_info.language_server_pid}`\n"
-        f"• *Порт RPC:* `{status_info.rpc_port}`\n"
-        f"• *Состояние агента:* {status_str}\n"
-        f"• *Режим контекста:* {context_mode}\n"
-        f"• *Рабочий каталог:* `{settings.default_workspace}`"
+        "🚀 *Управление средой Antigravity*\n"
+        "────────────────────────────\n"
+        f"• *Состояние:* {state_badge}\n"
+        f"• *Главный процесс (PID):* {pid_str}\n"
+        f"• *Порт ConnectRPC:* {port_str}\n"
+        f"• *Каталог:* `{settings.default_workspace}`\n"
+        "────────────────────────────\n"
+        "Используйте кнопки ниже для включения, остановки или проверки квот:"
     )
-    await message.answer(text, parse_mode="Markdown", reply_markup=get_power_keyboard(is_running=True))
+    kb = get_antigravity_keyboard(is_running=status_info.is_running)
+    if isinstance(event, CallbackQuery):
+        await event.answer()
+        await _safe_edit_text(event, text, reply_markup=kb)
+    else:
+        await event.answer(text, parse_mode="Markdown", reply_markup=kb)
 
-
-# ----------------- Power Management (R1) -----------------
 
 @router.message(Command("launch"))
-async def cmd_launch(message: Message):
-    proc_mgr = get_process_manager()
-    status = await proc_mgr.get_status()
-    if status.is_running:
-        await message.answer(
-            f"🟢 *Antigravity уже запущен и работает!*\n"
-            f"• Главный PID: `{status.main_pid}`\n"
-            f"• LS PID: `{status.language_server_pid}`\n"
-            f"• Порт RPC: `{status.rpc_port}`",
-            parse_mode="Markdown",
-            reply_markup=get_power_keyboard(is_running=True),
-        )
-        return
+@router.callback_query(PowerCallback.filter(F.action == "launch"))
+async def handle_launch(event: Message | CallbackQuery):
+    async with _action_lock:
+        if isinstance(event, CallbackQuery):
+            await event.answer("🚀 Запускаю Antigravity...", show_alert=False)
+            msg = event.message
+        else:
+            msg = await event.answer("🚀 *Запускаю Antigravity на ПК...* Пожалуйста, подождите...", parse_mode="Markdown")
 
-    wait_msg = await message.answer(
-        "🚀 *Запускаю Antigravity на компьютере...*\nПожалуйста, подождите несколько секунд.",
-        parse_mode="Markdown",
-    )
-    info = await proc_mgr.launch(timeout_sec=30.0)
-    if info.is_running:
-        await wait_msg.edit_text(
-            f"✅ *Antigravity успешно запущен и готов к работе!*\n"
-            f"• Главный PID: `{info.main_pid}`\n"
-            f"• LS PID: `{info.language_server_pid}`\n"
-            f"• Порт ConnectRPC: `{info.rpc_port}`\n\n"
-            f"Теперь вы можете отправлять любые задачи.",
-            parse_mode="Markdown",
-            reply_markup=get_power_keyboard(is_running=True),
-        )
-    else:
-        await wait_msg.edit_text(
-            "❌ *Не удалось запустить Antigravity автоматически.*\n"
-            "Убедитесь, что приложение установлено на ПК.",
-            parse_mode="Markdown",
-            reply_markup=get_power_keyboard(is_running=False),
-        )
+        proc_mgr = get_process_manager()
+        info = await proc_mgr.launch(timeout_sec=30.0)
+
+        if info.is_running:
+            res_text = (
+                "✅ *Antigravity успешно запущен!*\n"
+                "────────────────────────────\n"
+                f"• *PID:* `{info.main_pid}`\n"
+                f"• *ConnectRPC порт:* `{info.rpc_port}`\n"
+                "Среда полностью готова к работе."
+            )
+            kb = get_antigravity_keyboard(is_running=True)
+        else:
+            res_text = (
+                "❌ *Не удалось запустить Antigravity.*\n"
+                "Проверьте, установлено ли приложение на компьютере."
+            )
+            kb = get_antigravity_keyboard(is_running=False)
+
+        if msg:
+            await msg.edit_text(res_text, parse_mode="Markdown", reply_markup=kb)
 
 
 @router.message(Command("stop"))
-async def cmd_stop(message: Message):
-    client = get_client()
-    proc_mgr = get_process_manager()
-
-    is_running_task = await _is_task_running(client)
-    if is_running_task:
-        await message.answer(
-            "⚠️ *Внимание! Сейчас агент выполняет задачу.*\n"
-            "Вы действительно хотите принудительно остановить среду Antigravity?",
-            parse_mode="Markdown",
-            reply_markup=get_power_confirm_keyboard(action="stop"),
-        )
-        return
-
-    wait_msg = await message.answer("🛑 *Останавливаю среду Antigravity...*", parse_mode="Markdown")
-    stopped = await proc_mgr.stop(graceful_timeout=5.0, force=True)
-    if stopped:
-        await wait_msg.edit_text(
-            "🛑 *Среда Antigravity полностью остановлена.*\n"
-            "Все связанные процессы и сетевые порты освобождены.",
-            parse_mode="Markdown",
-            reply_markup=get_power_keyboard(is_running=False),
-        )
+@router.callback_query(PowerCallback.filter(F.action == "stop"))
+async def handle_stop_prompt(event: Message | CallbackQuery):
+    text = (
+        "⚠️ *Остановка Antigravity*\n"
+        "────────────────────────────\n"
+        "Вы действительно хотите остановить все процессы Antigravity на ПК?"
+    )
+    kb = get_power_confirm_keyboard()
+    if isinstance(event, CallbackQuery):
+        await event.answer()
+        await _safe_edit_text(event, text, reply_markup=kb)
     else:
-        await wait_msg.edit_text(
-            "⚠️ *Некоторые процессы Antigravity не удалось завершить.*",
-            parse_mode="Markdown",
-            reply_markup=get_power_keyboard(is_running=False),
-        )
+        await event.answer(text, parse_mode="Markdown", reply_markup=kb)
 
 
-# ----------------- Auto-Rotation (R2) -----------------
+@router.callback_query(PowerCallback.filter(F.action == "confirm_stop"))
+async def handle_stop_confirmed(cb: CallbackQuery):
+    async with _action_lock:
+        await cb.answer("🛑 Останавливаю процессы...", show_alert=False)
+        proc_mgr = get_process_manager()
+        stopped = await proc_mgr.stop(graceful_timeout=5.0, force=True)
 
-@router.message(Command("autorotate"))
-@router.message(F.text == "🔁 Авто-ротация")
-async def cmd_autorotate(message: Message):
-    account_mgr = get_account_manager()
-    enabled = account_mgr.is_auto_rotation_enabled()
-    status_str = "🟢 *ВКЛЮЧЕНА*" if enabled else "🔴 *ВЫКЛЮЧЕНА*"
-    behavior_str = (
-        "При исчерпании квот (`RESOURCE_EXHAUSTED` / HTTP 429) бот автоматически переключит "
-        "активный профиль на следующий готовый без остановки работы."
-        if enabled
-        else "При ошибке 429 автоматическое переключение заблокировано. Бот отправит "
-        "предупреждение и предложит выбрать профиль вручную."
-    )
-    text = (
-        f"🔁 *Управление автоматической ротацией аккаунтов*\n\n"
-        f"• Текущее состояние: {status_str}\n\n"
-        f"{behavior_str}\n\n"
-        f"Нажмите кнопку ниже для переключения режима:"
-    )
-    await message.answer(text, parse_mode="Markdown", reply_markup=get_autorotate_keyboard(enabled))
+        if stopped:
+            text = (
+                "🛑 *Среда Antigravity полностью остановлена.*\n"
+                "Все фоновые процессы и сетевые порты освобождены."
+            )
+        else:
+            text = "⚠️ *Не удалось завершить некоторые процессы Antigravity.*"
+
+        await _safe_edit_text(cb, text, reply_markup=get_antigravity_keyboard(is_running=False))
 
 
-# ----------------- Account Management (R3) -----------------
+@router.callback_query(PowerCallback.filter(F.action == "restart"))
+async def handle_restart(cb: CallbackQuery):
+    async with _action_lock:
+        await cb.answer("🔄 Перезапускаю Antigravity...", show_alert=False)
+        proc_mgr = get_process_manager()
+        await proc_mgr.stop(graceful_timeout=4.0, force=True)
+        await asyncio.sleep(2)
+        info = await proc_mgr.launch(timeout_sec=30.0)
 
-@router.message(Command("accounts"))
-@router.message(Command("acc"))
-@router.message(F.text == "👥 Аккаунты")
-async def cmd_accounts(message: Message):
-    account_mgr = get_account_manager()
-    accounts = await account_mgr.list_accounts()
-    active_acc = await account_mgr.get_active_account()
-    active_email = active_acc.email if active_acc else None
-    autorot_enabled = account_mgr.is_auto_rotation_enabled()
+        if info.is_running:
+            text = (
+                "✅ *Antigravity успешно перезапущен!*\n"
+                "────────────────────────────\n"
+                f"• *PID:* `{info.main_pid}`\n"
+                f"• *ConnectRPC порт:* `{info.rpc_port}`"
+            )
+            kb = get_antigravity_keyboard(is_running=True)
+        else:
+            text = "⚠️ *Ошибка перезапуска Antigravity.*"
+            kb = get_antigravity_keyboard(is_running=False)
 
-    text = (
-        "👥 *Управление аккаунтами Antigravity*\n\n"
-        "Ниже представлен список всех зарегистрированных профилей:\n"
-        "• `✅` — текущий активный профиль\n"
-        "• `⚪` — резервный профиль (готов к работе)\n"
-        "• `⏳` — профиль в режиме ожидания (кулдаун)\n\n"
-        "Нажмите на любой профиль для мгновенного переключения в 1 клик:"
-    )
-    await message.answer(
-        text,
-        parse_mode="Markdown",
-        reply_markup=get_accounts_keyboard(accounts, active_email=active_email, autorot_enabled=autorot_enabled),
-    )
+        await _safe_edit_text(cb, text, reply_markup=kb)
 
 
-# ----------------- Quota Monitoring (R4) -----------------
+# --- Квоты ---
 
 @router.message(Command("quota"))
 @router.message(Command("limits"))
 @router.message(F.text == "📈 Квоты и лимиты")
-async def cmd_quota(message: Message):
+@router.callback_query(QuotaCallback.filter())
+@router.callback_query(F.data == "quota:view")
+async def show_quotas(event: Message | CallbackQuery):
+    if isinstance(event, CallbackQuery):
+        await event.answer("Обновляю квоты...")
+
     account_mgr = get_account_manager()
     client = get_client()
 
@@ -326,606 +266,554 @@ async def cmd_quota(message: Message):
     autorot_enabled = account_mgr.is_auto_rotation_enabled()
 
     group_quotas = None
-    models_quota = None
     try:
         group_quotas = await client.get_parsed_quota_summary()
     except Exception as e:
-        logger.debug("Live quota summary unavailable (Antigravity may be stopped): %s", e)
-
-    try:
-        models_quota = await client.get_parsed_available_models()
-    except Exception as e:
-        logger.debug("Live available models unavailable (Antigravity may be stopped): %s", e)
+        logger.debug("Quota query error: %s", e)
 
     text = format_quota_message(
         accounts=accounts,
         active_email=active_email,
         autorot_enabled=autorot_enabled,
         group_quotas=group_quotas,
-        models_quota=models_quota,
     )
-    await message.answer(
-        text,
-        parse_mode="Markdown",
-        reply_markup=get_quota_keyboard(autorot_enabled=autorot_enabled),
-    )
+    kb = get_quota_keyboard(autorot_enabled=autorot_enabled)
+
+    if isinstance(event, CallbackQuery):
+        await _safe_edit_text(event, text, reply_markup=kb)
+    else:
+        await event.answer(text, parse_mode="Markdown", reply_markup=kb)
 
 
-# ----------------- Remote Tools -----------------
+# --- Аккаунты ---
+
+@router.message(Command("accounts"))
+@router.message(F.text == "👥 Аккаунты")
+@router.callback_query(AccountCallback.filter(F.action == "list"))
+@router.callback_query(AccountCallback.filter(F.action == "refresh"))
+@router.callback_query(F.data == "acc:list:")
+async def show_accounts(event: Message | CallbackQuery):
+    if isinstance(event, CallbackQuery):
+        await event.answer()
+
+    account_mgr = get_account_manager()
+    accounts = await account_mgr.list_accounts()
+    active_acc = await account_mgr.get_active_account()
+    active_email = active_acc.email if active_acc else None
+    autorot_enabled = account_mgr.is_auto_rotation_enabled()
+
+    text = (
+        "👥 *Управление Google-аккаунтами Antigravity*\n"
+        "────────────────────────────\n"
+        "Нажмите на аккаунт в списке для мгновенного переключения:\n\n"
+        "• `✅` — текущий активный профиль\n"
+        "• `⚪` — резервный профиль (готов к работе)\n"
+        "• `⏳` — профиль в кулдауне (лимит исчерпан)"
+    )
+    kb = get_accounts_keyboard(accounts, active_email=active_email, autorot_enabled=autorot_enabled)
+    if isinstance(event, CallbackQuery):
+        await _safe_edit_text(event, text, reply_markup=kb)
+    else:
+        await event.answer(text, parse_mode="Markdown", reply_markup=kb)
+
+
+@router.callback_query(AccountCallback.filter(F.action == "select"))
+async def handle_account_select(cb: CallbackQuery, callback_data: AccountCallback):
+    async with _action_lock:
+        account_mgr = get_account_manager()
+        accounts = await account_mgr.list_accounts()
+
+        target_acc = None
+        target_id = callback_data.account_id
+        if target_id.startswith("idx_"):
+            try:
+                idx = int(target_id.split("_")[1])
+                if 0 <= idx < len(accounts):
+                    target_acc = accounts[idx]
+            except Exception:
+                pass
+        else:
+            target_acc = next((a for a in accounts if a.email == target_id or a.id == target_id), None)
+
+        if not target_acc:
+            await cb.answer("❌ Аккаунт не найден", show_alert=True)
+            return
+
+        await cb.answer(f"Переключаю на {target_acc.email}...")
+        switched = await account_mgr.switch_account(target_acc.email)
+
+        if switched:
+            proc_mgr = get_process_manager()
+            status = await proc_mgr.get_status()
+            if status.is_running:
+                await proc_mgr.restart(timeout_sec=25.0)
+
+            await cb.message.answer(
+                f"✅ *Активный аккаунт изменен!*\n"
+                f"• Текущий профиль: `{target_acc.email}`\n"
+                f"Языковой сервер Antigravity обновлен.",
+                parse_mode="Markdown",
+            )
+        else:
+            await cb.message.answer(f"❌ Не удалось переключить аккаунт на `{target_acc.email}`.", parse_mode="Markdown")
+
+        # Обновить список
+        accounts = await account_mgr.list_accounts()
+        active_acc = await account_mgr.get_active_account()
+        active_email = active_acc.email if active_acc else None
+        autorot_enabled = account_mgr.is_auto_rotation_enabled()
+        await _safe_edit_text(
+            cb,
+            "👥 *Список аккаунтов обновлен:*",
+            reply_markup=get_accounts_keyboard(accounts, active_email=active_email, autorot_enabled=autorot_enabled),
+        )
+
+
+# --- Авто-ротация ---
+
+@router.message(Command("autorotate"))
+@router.message(F.text == "🔁 Авто-ротация")
+@router.callback_query(AutoRotCallback.filter(F.action == "toggle"))
+@router.callback_query(F.data == "autorot:toggle")
+async def toggle_autorotation(event: Message | CallbackQuery):
+    account_mgr = get_account_manager()
+    current = account_mgr.is_auto_rotation_enabled()
+    new_state = not current
+    account_mgr.set_auto_rotation(new_state)
+
+    if isinstance(event, CallbackQuery):
+        await event.answer(f"Авто-ротация: {'ВКЛ' if new_state else 'ВЫКЛ'}")
+
+    status_badge = "🟢 *ВКЛЮЧЕНА*" if new_state else "🔴 *ВЫКЛЮЧЕНА*"
+    desc = (
+        "При достижении лимита (`HTTP 429` / `RESOURCE_EXHAUSTED`) бот автоматически "
+        "переключит профиль на следующий готовый."
+        if new_state
+        else "Авто-смена отключена. При исчерпании лимита бот пришлет уведомление "
+        "для ручного выбора профиля."
+    )
+    text = (
+        "🔁 *Автоматическая ротация аккаунтов*\n"
+        "────────────────────────────\n"
+        f"• *Состояние:* {status_badge}\n\n"
+        f"{desc}"
+    )
+    kb = get_autorotate_keyboard(new_state)
+    if isinstance(event, CallbackQuery):
+        await _safe_edit_text(event, text, reply_markup=kb)
+    else:
+        await event.answer(text, parse_mode="Markdown", reply_markup=kb)
+
+
+# ---------------------------------------------------------------------------
+# Пульт ПК: Статус, Скриншот, Звук, Питание, VPN, Пранки, Паника
+# ---------------------------------------------------------------------------
+
+@router.message(Command("status"))
+@router.message(F.text == "📊 Статус ПК")
+@router.callback_query(F.data == "menu_status")
+@router.callback_query(F.data == "status:current")
+async def cmd_pc_status(event: Message | CallbackQuery):
+    if isinstance(event, CallbackQuery):
+        await event.answer("Опрашиваю систему...")
+
+    telemetry = screen_service.get_system_telemetry()
+    vol = system_service.get_volume()
+    is_mute = system_service.is_muted()
+    vpn_info = await vpn_service.get_vpn_info_async()
+
+    proc_mgr = get_process_manager()
+    antigravity_status = await proc_mgr.get_status()
+    ag_str = f"🟢 Запущен (PID {antigravity_status.main_pid})" if antigravity_status.is_running else "🔴 Выключен"
+
+    text = (
+        "📊 *Состояние компьютера и служб*\n"
+        "────────────────────────────\n"
+        f"{telemetry}\n"
+        f"• 🔊 *Звук:* `{vol}%` ({'🔇 Заглушен' if is_mute else 'Включен'})\n"
+        f"• 🛡️ *VPN:* {'🟢 Активен' if vpn_info.get('is_connected') else '🔴 Выключен'} "
+        f"(`{vpn_info.get('ip', 'N/A')}`)\n"
+        f"• 🚀 *Antigravity:* {ag_str}\n"
+        "────────────────────────────"
+    )
+    if isinstance(event, CallbackQuery):
+        await _safe_edit_text(event, text, reply_markup=get_main_menu_keyboard())
+    else:
+        await event.answer(text, parse_mode="Markdown", reply_markup=get_main_menu_keyboard())
+
 
 @router.message(Command("screen"))
 @router.message(F.text == "📸 Скриншот")
-async def cmd_screen(message: Message):
-    wait_msg = await message.answer("📸 Захватываю экран...")
-    try:
-        img_bytes = await SystemTools.capture_screenshot()
-        photo = BufferedInputFile(img_bytes, filename="screen.jpg")
-        await message.answer_photo(photo, caption="📸 Монитор вашего ПК в реальном времени", reply_markup=get_main_reply_keyboard())
-        await wait_msg.delete()
-    except Exception as e:
-        await wait_msg.edit_text(f"❌ Ошибка захвата экрана: `{e}`", parse_mode="Markdown")
+@router.callback_query(F.data == "menu_screen")
+@router.callback_query(F.data == "screen")
+async def cmd_screenshot(event: Message | CallbackQuery):
+    if isinstance(event, CallbackQuery):
+        await event.answer("📸 Делаю снимок экрана...")
 
+    wait_msg = None
+    if isinstance(event, Message):
+        wait_msg = await event.answer("📸 *Захватываю монитор ПК...*", parse_mode="Markdown")
+
+    try:
+        shot_bytes = screen_service.capture_screen_to_bytes()
+        photo = BufferedInputFile(shot_bytes, filename="pc_monitor.png")
+
+        telemetry = screen_service.get_system_telemetry()
+        caption = f"📸 *Экран ПК в реальном времени*\n{telemetry}"
+
+        target = event.message if isinstance(event, CallbackQuery) and event.message else event
+        await target.answer_photo(photo, caption=caption, parse_mode="Markdown")
+
+        if wait_msg:
+            await wait_msg.delete()
+    except Exception as e:
+        logger.error("Screenshot error: %s", e)
+        err_text = f"❌ Не удалось сделать скриншот: `{e}`"
+        if wait_msg:
+            await wait_msg.edit_text(err_text, parse_mode="Markdown")
+        else:
+            target = event.message if isinstance(event, CallbackQuery) and event.message else event
+            await target.answer(err_text, parse_mode="Markdown")
+
+
+# --- Звук ---
+
+@router.message(F.text == "🔊 Звук")
+@router.callback_query(F.data == "menu_audio")
+async def show_audio_menu(event: Message | CallbackQuery):
+    if isinstance(event, CallbackQuery):
+        await event.answer()
+    vol = system_service.get_volume()
+    is_mute = system_service.is_muted()
+    text = (
+        "🔊 *Управление громкостью ПК*\n"
+        "────────────────────────────\n"
+        f"• *Текущая громкость:* `{vol}%`\n"
+        f"• *Режим:* {'🔇 Заглушен (Mute)' if is_mute else '🔊 Активен'}\n\n"
+        "Используйте кнопки для быстрой регулировки:"
+    )
+    kb = get_audio_keyboard(is_muted=is_mute)
+    if isinstance(event, CallbackQuery):
+        await _safe_edit_text(event, text, reply_markup=kb)
+    else:
+        await event.answer(text, parse_mode="Markdown", reply_markup=kb)
+
+
+@router.callback_query(F.data == "cmd:vol_up")
+async def audio_vol_up(cb: CallbackQuery):
+    system_service.adjust_volume(10)
+    await show_audio_menu(cb)
+
+
+@router.callback_query(F.data == "cmd:vol_down")
+async def audio_vol_down(cb: CallbackQuery):
+    system_service.adjust_volume(-10)
+    await show_audio_menu(cb)
+
+
+@router.callback_query(F.data == "cmd:mute_toggle")
+async def audio_mute_toggle(cb: CallbackQuery):
+    system_service.toggle_mute()
+    await show_audio_menu(cb)
+
+
+# --- Экран и питание ПК ---
+
+@router.message(F.text == "🖥️ Экран и питание")
+@router.callback_query(F.data == "menu_power")
+async def show_power_menu(event: Message | CallbackQuery):
+    if isinstance(event, CallbackQuery):
+        await event.answer()
+    text = (
+        "🖥️ *Экран и питание компьютера*\n"
+        "────────────────────────────\n"
+        "• Включение и выключение дисплея\n"
+        "• Блокировка рабочего стола (Win+L)\n"
+        "• Перевод в спящий режим\n"
+        "• Безопасная перезагрузка и выключение ПК"
+    )
+    kb = get_pc_power_keyboard()
+    if isinstance(event, CallbackQuery):
+        await _safe_edit_text(event, text, reply_markup=kb)
+    else:
+        await event.answer(text, parse_mode="Markdown", reply_markup=kb)
+
+
+@router.callback_query(F.data == "sys_screen_off")
+async def handle_screen_off(cb: CallbackQuery):
+    system_service.turn_off_screen()
+    await cb.answer("🌙 Экран погашен")
+
+
+@router.callback_query(F.data == "sys_screen_on")
+async def handle_screen_on(cb: CallbackQuery):
+    system_service.turn_on_screen()
+    await cb.answer("🔆 Экран включен")
+
+
+@router.callback_query(F.data == "sys_lock_pc")
+async def handle_lock_pc(cb: CallbackQuery):
+    system_service.lock_workstation()
+    await cb.answer("🔒 Рабочий стол заблокирован")
+
+
+@router.callback_query(F.data == "sys_sleep")
+async def handle_sleep(cb: CallbackQuery):
+    await cb.answer("⏸ Перевожу в спящий режим...")
+    system_service.sleep_pc()
+
+
+@router.callback_query(F.data == "sys_shutdown_confirm")
+async def handle_shutdown_confirm(cb: CallbackQuery):
+    await cb.answer()
+    text = "🛑 *Выключение компьютера*\nВы действительно хотите полностью выключить ПК?"
+    await _safe_edit_text(cb, text, reply_markup=get_pc_shutdown_confirm_keyboard())
+
+
+@router.callback_query(F.data == "sys_shutdown_execute")
+async def handle_shutdown_execute(cb: CallbackQuery):
+    await cb.answer("🛑 Компьютер выключается...", show_alert=True)
+    system_service.shutdown_pc(timeout=10)
+
+
+@router.callback_query(F.data == "sys_reboot_confirm")
+async def handle_reboot_confirm(cb: CallbackQuery):
+    await cb.answer()
+    text = "🔄 *Перезагрузка компьютера*\nВы действительно хотите перезагрузить ПК?"
+    await _safe_edit_text(cb, text, reply_markup=get_pc_reboot_confirm_keyboard())
+
+
+@router.callback_query(F.data == "sys_reboot_execute")
+async def handle_reboot_execute(cb: CallbackQuery):
+    await cb.answer("🔄 Компьютер перезагружается...", show_alert=True)
+    system_service.reboot_pc(timeout=10)
+
+
+# --- VPN ---
+
+@router.message(F.text == "🌐 Сменить VPN")
+@router.callback_query(F.data == "menu_vpn")
+@router.callback_query(F.data == "vpn_status")
+async def show_vpn_menu(event: Message | CallbackQuery):
+    if isinstance(event, CallbackQuery):
+        await event.answer("Проверяю статус VPN...")
+    vpn_info = await vpn_service.get_vpn_info_async()
+    is_conn = vpn_info.get("is_connected", False)
+    text = (
+        "🌐 *Управление VPN-подключениями*\n"
+        "────────────────────────────\n"
+        f"• *Статус:* {'🟢 Подключен' if is_conn else '🔴 Отключен'}\n"
+        f"• *Провайдер:* `{vpn_info.get('active_provider') or 'Не активен'}`\n"
+        f"• *Внешний IP:* `{vpn_info.get('ip', 'N/A')}`\n"
+        f"• *Страна:* `{vpn_info.get('country', 'N/A')}`\n"
+        "────────────────────────────"
+    )
+    kb = get_vpn_keyboard(
+        is_connected=is_conn,
+        active_provider=vpn_info.get("active_provider", ""),
+        current_server=vpn_info.get("current_server", ""),
+    )
+    if isinstance(event, CallbackQuery):
+        await _safe_edit_text(event, text, reply_markup=kb)
+    else:
+        await event.answer(text, parse_mode="Markdown", reply_markup=kb)
+
+
+@router.callback_query(F.data == "vpn_server_1")
+async def handle_vpn_amnezia(cb: CallbackQuery):
+    await cb.answer("Включаю Amnezia VPN...")
+    await vpn_service.switch_vpn_server("server_1")
+    await show_vpn_menu(cb)
+
+
+@router.callback_query(F.data == "vpn_server_happ")
+async def handle_vpn_happ(cb: CallbackQuery):
+    await cb.answer("Включаю Happ VPN...")
+    await vpn_service.switch_vpn_server("server_happ")
+    await show_vpn_menu(cb)
+
+
+@router.callback_query(F.data == "vpn_disconnect_all")
+async def handle_vpn_disconnect(cb: CallbackQuery):
+    await cb.answer("Отключаю все VPN...")
+    await vpn_service.disconnect_vpn()
+    await show_vpn_menu(cb)
+
+
+# --- Пранки и сбои ---
+
+@router.message(F.text == "🎭 Пранки и сбои")
+@router.callback_query(F.data == "menu_prank")
+async def show_prank_menu(event: Message | CallbackQuery):
+    if isinstance(event, CallbackQuery):
+        await event.answer()
+    text = (
+        "🎭 *Шуточные эффекты и симуляции*\n"
+        "────────────────────────────\n"
+        "• 💀 Fake BSOD (синий экран смерти)\n"
+        "• 🐢 Жуткие лаги и зависания курсора\n"
+        "• 🔄 Переворот изображения экрана на 180°\n"
+        "• 🪟 Бесконечный экран обновления Windows\n"
+        "• 🔀 Инверсия осей мыши\n\n"
+        "⚠️ *Все эффекты мгновенно отменяются кнопкой «СБРОСИТЬ ВСЁ».*"
+    )
+    kb = get_prank_keyboard()
+    if isinstance(event, CallbackQuery):
+        await _safe_edit_text(event, text, reply_markup=kb)
+    else:
+        await event.answer(text, parse_mode="Markdown", reply_markup=kb)
+
+
+@router.callback_query(F.data == "bsod_start")
+async def prank_bsod_start(cb: CallbackQuery):
+    bsod_service.start_bsod()
+    await cb.answer("💀 BSOD запущен на экране!", show_alert=True)
+
+
+@router.callback_query(F.data == "bsod_stop")
+async def prank_bsod_stop(cb: CallbackQuery):
+    bsod_service.stop_bsod()
+    await cb.answer("🛑 BSOD закрыт")
+
+
+@router.callback_query(F.data == "lag_start")
+async def prank_lag_start(cb: CallbackQuery):
+    lag_service.start_lags()
+    await cb.answer("🐢 Симуляция лагов запущена!", show_alert=True)
+
+
+@router.callback_query(F.data == "lag_stop")
+async def prank_lag_stop(cb: CallbackQuery):
+    lag_service.stop_lags()
+    await cb.answer("⚡ Лаги отключены")
+
+
+@router.callback_query(F.data == "screen_flip_start")
+async def prank_flip_start(cb: CallbackQuery):
+    screen_flip_service.flip_screen_180()
+    await cb.answer("🔄 Экран перевернут на 180°!", show_alert=True)
+
+
+@router.callback_query(F.data == "screen_flip_stop")
+async def prank_flip_stop(cb: CallbackQuery):
+    screen_flip_service.reset_screen()
+    await cb.answer("⬆️ Экран возвращен в норму")
+
+
+@router.callback_query(F.data == "update_prank_start")
+async def prank_update_start(cb: CallbackQuery):
+    update_prank_service.start_update_screen()
+    await cb.answer("🪟 Экран обновления Windows запущен!", show_alert=True)
+
+
+@router.callback_query(F.data == "update_prank_stop")
+async def prank_update_stop(cb: CallbackQuery):
+    update_prank_service.stop_update_screen()
+    await cb.answer("🛑 Экран обновления закрыт")
+
+
+@router.callback_query(F.data == "mouse_prank_start")
+async def prank_mouse_start(cb: CallbackQuery):
+    mouse_prank_service.start_mouse_inversion()
+    await cb.answer("🔀 Инверсия мыши активирована!", show_alert=True)
+
+
+@router.callback_query(F.data == "mouse_prank_stop")
+async def prank_mouse_stop(cb: CallbackQuery):
+    mouse_prank_service.stop_mouse_inversion()
+    await cb.answer("⚡ Мышь работает в штатном режиме")
+
+
+# --- Безопасность и блокировка ввода ---
+
+@router.message(F.text == "🔒 Безопасность")
+@router.callback_query(F.data == "menu_security")
+async def show_security_menu(event: Message | CallbackQuery):
+    if isinstance(event, CallbackQuery):
+        await event.answer()
+    text = (
+        "🔒 *Безопасность и блокировка ввода*\n"
+        "────────────────────────────\n"
+        "Позволяет полностью заблокировать мышь и клавиатуру на компьютере от посторонних."
+    )
+    kb = get_security_keyboard()
+    if isinstance(event, CallbackQuery):
+        await _safe_edit_text(event, text, reply_markup=kb)
+    else:
+        await event.answer(text, parse_mode="Markdown", reply_markup=kb)
+
+
+@router.callback_query(F.data == "sys_lock_input")
+async def handle_lock_input(cb: CallbackQuery):
+    system_service.block_input(True)
+    await cb.answer("🔒 Ввод мыши и клавиатуры заблокирован!", show_alert=True)
+
+
+@router.callback_query(F.data == "sys_unlock_input")
+async def handle_unlock_input(cb: CallbackQuery):
+    system_service.block_input(False)
+    await cb.answer("🔓 Ввод разблокирован!", show_alert=True)
+
+
+# --- 🚨 Паника: СБРОСИТЬ ВСЁ ---
+
+@router.message(F.text == "🚨 СБРОСИТЬ ВСЁ")
+@router.callback_query(F.data == "panic_cancel_all")
+async def handle_panic_button(event: Message | CallbackQuery):
+    if isinstance(event, CallbackQuery):
+        await event.answer("🚨 Сбрасываю все эффекты...", show_alert=True)
+
+    panic_service.cancel_all_effects()
+    text = (
+        "🚨 *СБРОС ВСЕХ ВОЗДЕЙСТВИЙ ВЫПОЛНЕН*\n"
+        "────────────────────────────\n"
+        "• 🖥️ Дисплей: *ВКЛЮЧЕН*\n"
+        "• 🔓 Ввод: *РАЗБЛОКИРОВАН* (мышь и клавиатура активны)\n"
+        "• 💀 Fake BSOD: *ЗАКРЫТ*\n"
+        "• ⚡ Лаги и шутки: *СНЯТЫ*\n"
+        "• 🔊 Звук: *ВКЛЮЧЕН*\n\n"
+        "Компьютер переведен в штатный режим."
+    )
+    if isinstance(event, CallbackQuery):
+        await _safe_edit_text(event, text, reply_markup=get_main_menu_keyboard())
+    else:
+        await event.answer(text, parse_mode="Markdown", reply_markup=get_main_menu_keyboard())
+
+
+# --- Удаленный PowerShell ---
 
 @router.message(Command("cmd"))
 async def cmd_run_cmd(message: Message):
     command = message.text[4:].strip() if len(message.text) > 4 else ""
     if not command:
-        await message.answer("Укажите команду для выполнения. Пример:\n`/cmd dir F:\\`", parse_mode="Markdown")
+        await message.answer("⚠️ Укажите команду:\n`/cmd Get-Process`", parse_mode="Markdown")
         return
 
-    wait_msg = await message.answer(f"⚡ Выполняю: `{command}`...", parse_mode="Markdown")
-    code, stdout, stderr = await SystemTools.run_powershell(command, cwd=settings.default_workspace)
-
-    output = stdout or stderr or "Команда завершилась без вывода."
-    if len(output) > 3500:
-        output = output[:3400] + "\n...[Вывод обрезан]"
-
-    header = f"✅ Код: `{code}`" if code == 0 else f"❌ Код: `{code}`"
-    await wait_msg.edit_text(f"{header}\n```\n{output}\n```", parse_mode="Markdown")
-
-
-@router.message(Command("metrics"))
-@router.message(F.text == "💻 Нагрузка ПК")
-async def cmd_metrics(message: Message):
-    m = SystemTools.get_system_metrics()
-    disks_info = "\n".join([
-        f"  • *{drive}*: свободно {info['free_gb']} GB из {info['total_gb']} GB ({info['percent_free']}%)"
-        for drive, info in m["disks"].items()
-    ])
-    text = (
-        f"📊 *Метрики системы Windows 11:*\n\n"
-        f"• *Загрузка CPU:* {m['cpu_percent']}%\n"
-        f"• *Использование RAM:* {m['ram_used_gb']} GB / {m['ram_total_gb']} GB ({m['ram_percent']}%)\n"
-        f"• *Диски:*\n{disks_info}"
-    )
-    await message.answer(text, parse_mode="Markdown", reply_markup=get_main_reply_keyboard())
-
-
-@router.message(Command("diff"))
-@router.message(F.text == "📄 Git Diff")
-async def cmd_diff(message: Message):
-    diff = await SystemTools.get_git_diff(settings.default_workspace)
-    if len(diff) > 3500:
-        diff = diff[:3400] + "\n...[Diff обрезан]"
-    await message.answer(f"📄 *Git статус (`{settings.default_workspace}`):*\n```\n{diff}\n```", parse_mode="Markdown", reply_markup=get_main_reply_keyboard())
-
-
-@router.message(Command("sessions"))
-async def cmd_sessions(message: Message):
-    client = get_client()
+    wait_msg = await message.answer(f"⏳ *Выполняю:* `{command}`...", parse_mode="Markdown")
     try:
-        summaries = await client.get_all_trajectories()
+        from src.core.system_tools import SystemTools
+        stdout, stderr, code = await SystemTools.run_command(command)
+        out = (stdout or stderr or "Успешно без вывода").strip()
+        if len(out) > 3500:
+            out = out[:3500] + "\n...[обрезано]"
+        await wait_msg.edit_text(f"💻 *Код завершения:* `{code}`\n```\n{out}\n```", parse_mode="Markdown")
     except Exception as e:
-        await message.answer(f"❌ Не удалось получить список сессий: `{e}`", parse_mode="Markdown")
-        return
-
-    if not summaries:
-        await message.answer("Диалогов не найдено.")
-        return
-
-    lines = ["📂 *Недавние диалоги Antigravity:*\n"]
-    for cid, info in list(summaries.items())[:10]:
-        title = info.get("annotations", {}).get("title") or info.get("summary", "")[:40] or "Без названия"
-        status = "⚡ Выполняется" if "RUNNING" in info.get("status", "") else "Готов"
-        lines.append(f"• *{title}*\n  ID: `{cid[:8]}...` | {status}")
-
-    await message.answer("\n".join(lines), parse_mode="Markdown", reply_markup=get_main_reply_keyboard())
+        await wait_msg.edit_text(f"❌ Ошибка выполнения: `{e}`", parse_mode="Markdown")
 
 
-@router.message(Command("cancel"))
-async def cmd_cancel(message: Message):
-    client = get_client()
-    active_cid = await client.get_latest_active_cascade_id()
-    if not active_cid:
-        await message.answer("Нет активных задач для отмены.")
-        return
-
-    try:
-        await client.cancel_cascade(active_cid)
-        if active_cid in _active_trackers:
-            _active_trackers[active_cid].cancel()
-        await message.answer(f"🛑 *Задача `{active_cid[:8]}` успешно остановлена.*", parse_mode="Markdown")
-    except Exception as e:
-        await message.answer(f"❌ Ошибка отмены: `{e}`", parse_mode="Markdown")
-
-
-@router.message(Command("new"))
-async def cmd_new_task(message: Message, bot: Bot):
-    prompt = message.text[4:].strip() if len(message.text) > 4 else ""
-    if not prompt:
-        if message.from_user:
-            _force_new_session_users.add(message.from_user.id)
-        await message.answer("🚀 *Режим новой задачи включен!*\nНапишите задачу следующим сообщением.", parse_mode="Markdown")
-        return
-
-    await _handle_task_submission(message, bot, prompt, force_new=True)
-
+# ---------------------------------------------------------------------------
+# Запрет отправки сообщений в чат Antigravity
+# ---------------------------------------------------------------------------
 
 @router.message(F.text)
-async def handle_text_message(message: Message, bot: Bot):
+async def handle_text_blocked(message: Message):
     if message.text.startswith("/"):
-        return
-    await _handle_task_submission(message, bot, message.text, force_new=False)
+        return  # Неизвестная команда
 
-
-async def _handle_task_submission(message: Message, bot: Bot, prompt: str, force_new: bool = False):
-    client = get_client()
-    proc_mgr = get_process_manager()
-
-    await message.answer("🚀 Принято!", reply_markup=get_main_reply_keyboard())
-    status_msg = await message.answer(
-        f"⏳ *Подготовка задачи...*\n`{prompt[:100]}`",
-        parse_mode="Markdown",
-    )
-
-    proc_info = await proc_mgr.get_status()
-    if not proc_info.is_running:
-        await status_msg.edit_text(
-            "⏳ *Antigravity не запущен. Автоматически запускаю среду на ПК...*\nПожалуйста, подождите.",
-            parse_mode="Markdown",
-        )
-        proc_info = await proc_mgr.launch(timeout_sec=30.0)
-        if not proc_info.is_running:
-            await status_msg.edit_text(
-                "❌ *Не удалось запустить Antigravity на ПК.*\n"
-                "Пожалуйста, проверьте работу приложения на компьютере.",
-                parse_mode="Markdown",
-                reply_markup=get_power_keyboard(is_running=False),
-            )
-            return
-        await status_msg.edit_text(
-            f"🟢 *Antigravity успешно запущен!*\nПередаю задачу...\n`{prompt[:100]}`",
-            parse_mode="Markdown",
-        )
-
-    user_id = message.from_user.id if message.from_user else 0
-    should_start_new = force_new or (user_id in _force_new_session_users)
-    if user_id in _force_new_session_users:
-        _force_new_session_users.discard(user_id)
-
-    try:
-        if should_start_new:
-            cascade_id = await client.start_cascade(prompt, workspace_path=settings.default_workspace)
-        else:
-            active_cid = await client.get_latest_active_cascade_id()
-            if active_cid:
-                cascade_id = active_cid
-                await client.send_message(cascade_id, prompt)
-            else:
-                cascade_id = await client.start_cascade(prompt, workspace_path=settings.default_workspace)
-
-        await status_msg.edit_text(
-            f"⏳ *Задача запущена в Antigravity.*\n🎯 *Запрос:* {prompt[:100]}\n\nПодключаюсь к потоку выполнения...",
-            parse_mode="Markdown",
-            reply_markup=get_running_task_keyboard(cascade_id),
-        )
-
-        reporter = LiveReporter(bot, client, account_manager=get_account_manager())
-        tracker_task = asyncio.create_task(reporter.track_task(message.chat.id, status_msg, cascade_id, prompt))
-        _active_trackers[cascade_id] = tracker_task
-
-    except Exception as e:
-        logger.error("Failed to start task in Antigravity: %s", e, exc_info=True)
-        await status_msg.edit_text(f"❌ *Ошибка запуска задачи:* `{e}`", parse_mode="Markdown")
-
-
-# ----------------- Typed Callback Handlers -----------------
-
-@router.callback_query(PowerCallback.filter())
-async def cb_power(cb: CallbackQuery, callback_data: PowerCallback):
-    proc_mgr = get_process_manager()
-    client = get_client()
-    action = callback_data.action
-
-    if action == "launch":
-        await cb.answer("Запускаю Antigravity...")
-        status = await proc_mgr.get_status()
-        if status.is_running:
-            await cb.message.edit_text(
-                f"🟢 *Antigravity уже запущен!*\n• PID: `{status.main_pid}`\n• Порт: `{status.rpc_port}`",
-                parse_mode="Markdown",
-                reply_markup=get_power_keyboard(is_running=True),
-            )
-            return
-
-        info = await proc_mgr.launch(timeout_sec=30.0)
-        if info.is_running:
-            await cb.message.edit_text(
-                f"✅ *Antigravity успешно запущен!*\n• Главный PID: `{info.main_pid}`\n• Порт: `{info.rpc_port}`",
-                parse_mode="Markdown",
-                reply_markup=get_power_keyboard(is_running=True),
-            )
-        else:
-            await cb.message.edit_text(
-                "❌ *Не удалось запустить Antigravity.* Убедитесь, что приложение установлено на ПК.",
-                parse_mode="Markdown",
-                reply_markup=get_power_keyboard(is_running=False),
-            )
-
-    elif action == "stop":
-        is_task_running = await _is_task_running(client)
-        if is_task_running:
-            await cb.answer("Внимание: агент выполняет задачу!", show_alert=True)
-            await cb.message.edit_text(
-                "⚠️ *Внимание! Сейчас агент выполняет задачу.*\n"
-                "Вы уверены, что хотите принудительно остановить Antigravity?",
-                parse_mode="Markdown",
-                reply_markup=get_power_confirm_keyboard(action="stop"),
-            )
-        else:
-            await cb.answer("Останавливаю Antigravity...")
-            stopped = await proc_mgr.stop(graceful_timeout=5.0, force=True)
-            if stopped:
-                await cb.message.edit_text(
-                    "🛑 *Среда Antigravity полностью остановлена.*\nВсе связанные процессы и порты освобождены.",
-                    parse_mode="Markdown",
-                    reply_markup=get_power_keyboard(is_running=False),
-                )
-            else:
-                await cb.message.edit_text(
-                    "⚠️ *Некоторые процессы Antigravity не удалось завершить.*",
-                    parse_mode="Markdown",
-                    reply_markup=get_power_keyboard(is_running=False),
-                )
-
-    elif action == "confirm_stop":
-        await cb.answer("Принудительная остановка...")
-        for cid, t in list(_active_trackers.items()):
-            t.cancel()
-        _active_trackers.clear()
-        stopped = await proc_mgr.stop(graceful_timeout=5.0, force=True)
-        if stopped:
-            await cb.message.edit_text(
-                "🛑 *Среда Antigravity принудительно остановлена.*\nВсе процессы завершены, порты освобождены.",
-                parse_mode="Markdown",
-                reply_markup=get_power_keyboard(is_running=False),
-            )
-        else:
-            await cb.message.edit_text(
-                "⚠️ *Не все процессы удалось завершить принудительно.*",
-                parse_mode="Markdown",
-                reply_markup=get_power_keyboard(is_running=False),
-            )
-
-    elif action in ("cancel", "cancel_stop"):
-        await cb.answer("Остановка отменена", show_alert=False)
-        status = await proc_mgr.get_status()
-        await cb.message.edit_text(
-            f"🟢 *Antigravity продолжает работу.*\n• PID: `{status.main_pid}`\n• Порт: `{status.rpc_port}`",
-            parse_mode="Markdown",
-            reply_markup=get_power_keyboard(is_running=status.is_running),
-        )
-
-    elif action == "restart":
-        await cb.answer("Перезапуск Antigravity...")
-        await cb.message.edit_text("🔄 *Останавливаю процессы Antigravity...*", parse_mode="Markdown")
-        await proc_mgr.stop(graceful_timeout=5.0, force=True)
-        await asyncio.sleep(1.0)
-        await cb.message.edit_text("🚀 *Запускаю новый инстанс Antigravity...*", parse_mode="Markdown")
-        info = await proc_mgr.launch(timeout_sec=30.0)
-        if info.is_running:
-            await cb.message.edit_text(
-                f"✅ *Antigravity успешно перезапущен!*\n• Главный PID: `{info.main_pid}`\n• Порт: `{info.rpc_port}`",
-                parse_mode="Markdown",
-                reply_markup=get_power_keyboard(is_running=True),
-            )
-        else:
-            await cb.message.edit_text(
-                "❌ *Не удалось перезапустить Antigravity.*",
-                parse_mode="Markdown",
-                reply_markup=get_power_keyboard(is_running=False),
-            )
-
-
-@router.callback_query(AutoRotCallback.filter())
-async def cb_autorot(cb: CallbackQuery, callback_data: AutoRotCallback):
-    account_mgr = get_account_manager()
-    if callback_data.action == "toggle":
-        current = account_mgr.is_auto_rotation_enabled()
-        new_state = not current
-        account_mgr.set_auto_rotation(new_state)
-        status_str = "🟢 ВКЛЮЧЕНА" if new_state else "🔴 ВЫКЛЮЧЕНА"
-        await cb.answer(f"Авто-ротация: {status_str}", show_alert=False)
-
-        # Update text/markup depending on current view
-        msg_text = cb.message.text or ""
-        if "квот" in msg_text.lower():
-            client = get_client()
-            group_quotas = None
-            models_quota = None
-            try:
-                group_quotas = await client.get_parsed_quota_summary()
-            except Exception:
-                pass
-            try:
-                models_quota = await client.get_parsed_available_models()
-            except Exception:
-                pass
-            accounts = await account_mgr.list_accounts()
-            active = await account_mgr.get_active_account()
-            new_text = format_quota_message(
-                accounts=accounts,
-                active_email=active.email if active else None,
-                autorot_enabled=new_state,
-                group_quotas=group_quotas,
-                models_quota=models_quota,
-            )
-            try:
-                await cb.message.edit_text(new_text, parse_mode="Markdown", reply_markup=get_quota_keyboard(autorot_enabled=new_state))
-            except Exception:
-                pass
-        elif "аккаунт" in msg_text.lower():
-            accounts = await account_mgr.list_accounts()
-            active = await account_mgr.get_active_account()
-            kb = get_accounts_keyboard(accounts, active_email=active.email if active else None, autorot_enabled=new_state)
-            try:
-                await cb.message.edit_reply_markup(reply_markup=kb)
-            except Exception:
-                pass
-        else:
-            text = (
-                f"🔁 *Управление автоматической ротацией аккаунтов*\n\n"
-                f"• Текущее состояние: *{status_str}*\n\n"
-                f"{'При исчерпании квот (429) бот автоматически сменит профиль на следующий готовый.' if new_state else 'При 429 авто-ротация заблокирована (требуется ручной выбор).'}"
-            )
-            try:
-                await cb.message.edit_text(text, parse_mode="Markdown", reply_markup=get_autorotate_keyboard(new_state))
-            except Exception:
-                pass
-
-
-@router.callback_query(AccountCallback.filter())
-async def cb_account(cb: CallbackQuery, callback_data: AccountCallback):
-    account_mgr = get_account_manager()
-    action = callback_data.action
-
-    if action == "select":
-        account_id = callback_data.account_id
-        accounts = await account_mgr.list_accounts()
-
-        target_acc = None
-        for idx, acc in enumerate(accounts):
-            if acc.id and acc.id == account_id:
-                target_acc = acc
-                break
-            if acc.email == account_id:
-                target_acc = acc
-                break
-            if account_id == f"idx_{idx}":
-                target_acc = acc
-                break
-
-        target_email = target_acc.email if target_acc else account_id
-        if not target_email or "@" not in target_email:
-            await cb.answer("Не удалось определить выбранный аккаунт.", show_alert=True)
-            return
-
-        await cb.answer(f"Переключаю на {target_email}...", show_alert=False)
-        success = await account_mgr.switch_account(target_email)
-        if success:
-            updated_accounts = await account_mgr.list_accounts()
-            autorot_enabled = account_mgr.is_auto_rotation_enabled()
-            kb = get_accounts_keyboard(updated_accounts, active_email=target_email, autorot_enabled=autorot_enabled)
-            text = (
-                f"✅ *Активный аккаунт успешно переключен!*\n\n"
-                f"• Текущий профиль: `{target_email}`\n\n"
-                f"Выберите другой аккаунт при необходимости:"
-            )
-            try:
-                await cb.message.edit_text(text, parse_mode="Markdown", reply_markup=kb)
-            except Exception:
-                pass
-        else:
-            await cb.answer(f"❌ Ошибка переключения на {target_email}", show_alert=True)
-
-    elif action == "list":
-        accounts = await account_mgr.list_accounts()
-        active = await account_mgr.get_active_account()
-        autorot_enabled = account_mgr.is_auto_rotation_enabled()
-        text = (
-            "👥 *Управление аккаунтами Antigravity*\n\n"
-            "Выберите профиль для переключения:"
-        )
-        kb = get_accounts_keyboard(accounts, active_email=active.email if active else None, autorot_enabled=autorot_enabled)
-        await cb.answer()
-        try:
-            await cb.message.edit_text(text, parse_mode="Markdown", reply_markup=kb)
-        except Exception:
-            await cb.message.answer(text, parse_mode="Markdown", reply_markup=kb)
-
-    elif action == "refresh":
-        accounts = await account_mgr.list_accounts()
-        active = await account_mgr.get_active_account()
-        autorot_enabled = account_mgr.is_auto_rotation_enabled()
-        kb = get_accounts_keyboard(accounts, active_email=active.email if active else None, autorot_enabled=autorot_enabled)
-        await cb.answer("Список аккаунтов обновлен")
-        try:
-            await cb.message.edit_reply_markup(reply_markup=kb)
-        except Exception:
-            pass
-
-
-@router.callback_query(QuotaCallback.filter())
-async def cb_quota(cb: CallbackQuery, callback_data: QuotaCallback):
-    account_mgr = get_account_manager()
-    client = get_client()
-
-    accounts = await account_mgr.list_accounts()
-    active = await account_mgr.get_active_account()
-    autorot_enabled = account_mgr.is_auto_rotation_enabled()
-
-    group_quotas = None
-    models_quota = None
-    try:
-        group_quotas = await client.get_parsed_quota_summary()
-    except Exception:
-        pass
-    try:
-        models_quota = await client.get_parsed_available_models()
-    except Exception:
-        pass
-
-    text = format_quota_message(
-        accounts=accounts,
-        active_email=active.email if active else None,
-        autorot_enabled=autorot_enabled,
-        group_quotas=group_quotas,
-        models_quota=models_quota,
-    )
-    if callback_data.action == "refresh":
-        await cb.answer("Статистика квот обновлена")
-    else:
-        await cb.answer()
-
-    try:
-        await cb.message.edit_text(text, parse_mode="Markdown", reply_markup=get_quota_keyboard(autorot_enabled=autorot_enabled))
-    except Exception:
-        pass
-
-
-# ----------------- Legacy Fallback Callbacks -----------------
-
-@router.callback_query(F.data == "launch_antigravity")
-async def cb_launch_legacy(cb: CallbackQuery):
-    proc_mgr = get_process_manager()
-    status = await proc_mgr.get_status()
-    if status.is_running:
-        await cb.answer("Antigravity уже запущен!", show_alert=True)
-        return
-
-    await cb.answer("Запускаю Antigravity...")
-    status_msg = await cb.message.answer(
-        "🚀 *Запускаю Antigravity на ПК...*\nОжидаю инициализации language_server...",
-        parse_mode="Markdown",
-    )
-    info = await proc_mgr.launch(timeout_sec=30.0)
-    if info.is_running:
-        await status_msg.edit_text(
-            f"🟢 *Antigravity успешно запущен и готов к работе!*\n• PID: `{info.main_pid}`\n• Порт: `{info.rpc_port}`",
-            parse_mode="Markdown",
-            reply_markup=get_power_keyboard(is_running=True),
-        )
-    else:
-        await status_msg.edit_text(
-            "❌ *Не удалось запустить Antigravity.*\nПроверьте путь к приложению.",
-            parse_mode="Markdown",
-            reply_markup=get_power_keyboard(is_running=False),
-        )
-
-
-@router.callback_query(F.data == "reset_context")
-async def cb_reset_context(cb: CallbackQuery):
-    if cb.from_user:
-        _force_new_session_users.add(cb.from_user.id)
-    await cb.answer("Контекст сброшен! Следующая задача будет в новом диалоге.", show_alert=True)
-    await cb.message.answer(
-        "🔄 *Контекст успешно сброшен!*\nСледующая отправленная вами задача начнётся в чистом диалоге.",
-        parse_mode="Markdown",
-        reply_markup=get_main_reply_keyboard(),
-    )
-
-
-@router.callback_query(F.data.startswith("cancel:"))
-async def cb_cancel(cb: CallbackQuery):
-    cascade_id = cb.data.split(":", 1)[1]
-    client = get_client()
-    try:
-        await client.cancel_cascade(cascade_id)
-        if cascade_id in _active_trackers:
-            _active_trackers[cascade_id].cancel()
-        await cb.answer("Задача остановлена", show_alert=True)
-    except Exception as e:
-        await cb.answer(f"Ошибка: {e}", show_alert=True)
-
-
-@router.callback_query(F.data.startswith("status:"))
-async def cb_status(cb: CallbackQuery):
-    cascade_id = cb.data.split(":", 1)[1]
-    client = get_client()
-    try:
-        if cascade_id == "current":
-            active_cid = await client.get_latest_active_cascade_id()
-            if not active_cid:
-                await cb.answer("Нет активной сессии", show_alert=True)
-                return
-            cascade_id = active_cid
-
-        data = await client.get_trajectory(cascade_id)
-        status = data.get("status", "UNKNOWN")
-        steps = data.get("trajectory", {}).get("steps", [])
-        await cb.answer(f"Статус: {status} | Шагов: {len(steps)}", show_alert=True)
-    except Exception as e:
-        await cb.answer(f"Ошибка статуса: {e}", show_alert=True)
-
-
-@router.callback_query(F.data == "screen")
-async def cb_screen(cb: CallbackQuery):
-    await cb.answer("Снимаю скриншот...")
-    try:
-        img_bytes = await SystemTools.capture_screenshot()
-        photo = BufferedInputFile(img_bytes, filename="screen.jpg")
-        await cb.message.answer_photo(photo, caption="📸 Монитор вашего ПК в реальном времени", reply_markup=get_main_reply_keyboard())
-    except Exception as e:
-        await cb.message.answer(f"❌ Ошибка скриншота: `{e}`", parse_mode="Markdown")
-
-
-@router.callback_query(F.data == "metrics")
-async def cb_metrics(cb: CallbackQuery):
-    await cb.answer()
-    m = SystemTools.get_system_metrics()
-    disks_info = "\n".join([
-        f"  • *{drive}*: свободно {info['free_gb']} GB из {info['total_gb']} GB ({info['percent_free']}%)"
-        for drive, info in m["disks"].items()
-    ])
     text = (
-        f"📊 *Метрики системы Windows 11:*\n\n"
-        f"• *Загрузка CPU:* {m['cpu_percent']}%\n"
-        f"• *Использование RAM:* {m['ram_used_gb']} GB / {m['ram_total_gb']} GB ({m['ram_percent']}%)\n"
-        f"• *Диски:*\n{disks_info}"
+        "ℹ️ *Отправка задач в чат Antigravity через бота отключена.*\n"
+        "────────────────────────────\n"
+        "Вы можете использовать быстрые кнопки меню ниже для управления компьютером "
+        "и средой Antigravity."
     )
-    await cb.message.answer(text, parse_mode="Markdown", reply_markup=get_main_reply_keyboard())
-
-
-@router.callback_query(F.data == "diff")
-async def cb_diff(cb: CallbackQuery):
-    await cb.answer()
-    diff = await SystemTools.get_git_diff(settings.default_workspace)
-    if len(diff) > 3500:
-        diff = diff[:3400] + "\n...[Diff обрезан]"
-    await cb.message.answer(f"📄 *Git статус (`{settings.default_workspace}`):*\n```\n{diff}\n```", parse_mode="Markdown", reply_markup=get_main_reply_keyboard())
-
-
-@router.callback_query(F.data == "sessions")
-async def cb_sessions(cb: CallbackQuery):
-    await cb.answer()
-    client = get_client()
-    try:
-        summaries = await client.get_all_trajectories()
-        lines = ["📂 *Недавние диалоги Antigravity:*\n"]
-        for cid, info in list(summaries.items())[:10]:
-            title = info.get("annotations", {}).get("title") or info.get("summary", "")[:40] or "Без названия"
-            status = "⚡ Выполняется" if "RUNNING" in info.get("status", "") else "Готов"
-            lines.append(f"• *{title}*\n  ID: `{cid[:8]}...` | {status}")
-        await cb.message.answer("\n".join(lines), parse_mode="Markdown", reply_markup=get_main_reply_keyboard())
-    except Exception as e:
-        await cb.message.answer(f"❌ Ошибка получения сессий: `{e}`", parse_mode="Markdown")
+    await message.answer(text, parse_mode="Markdown", reply_markup=get_main_reply_keyboard())
