@@ -462,3 +462,9 @@ class AntigravityProcessManager:
             return all_stopped
         finally:
             self._transition_status = None
+
+    async def restart(self, timeout_sec: float = 30.0) -> AntigravityProcessInfo:
+        """Перезапускает среду Antigravity: останавливает и запускает снова."""
+        await self.stop(graceful_timeout=min(5.0, timeout_sec / 3), force=True)
+        await asyncio.sleep(1.0)
+        return await self.launch(timeout_sec=timeout_sec * 2 / 3)

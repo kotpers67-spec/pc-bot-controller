@@ -483,3 +483,18 @@ def format_quota_message(
 
     lines.append("💡 _Для выбора профиля нажмите кнопку ниже_")
     return "\n".join(lines)
+
+
+def get_running_task_keyboard(cascade_id: str = "") -> InlineKeyboardMarkup:
+    """Клавиатура для отслеживания задачи (совместимость)."""
+    return InlineKeyboardMarkup(inline_keyboard=[])
+
+
+def get_completed_task_keyboard(cascade_id: str = "") -> InlineKeyboardMarkup:
+    """Клавиатура завершенной задачи (совместимость)."""
+    return InlineKeyboardMarkup(inline_keyboard=[])
+
+
+def get_disconnected_menu_keyboard() -> InlineKeyboardMarkup:
+    """Клавиатура при отключенной среде (совместимость)."""
+    return get_antigravity_keyboard(is_running=False)

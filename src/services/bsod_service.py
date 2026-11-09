@@ -99,6 +99,8 @@ def run_bsod_gui() -> None:
     root.attributes("-fullscreen", True)
     root.attributes("-topmost", True)
     root.config(cursor="none")
+    root.lift()
+    root.focus_force()
 
     # Safety bindings: Esc immediately exits
     def emergency_exit(_event: Optional[tk.Event] = None) -> None:
@@ -192,6 +194,10 @@ def run_bsod_gui() -> None:
             root.after(delay_ms, update_progress)
 
     root.after(1200, update_progress)
+    root.update_idletasks()
+    root.lift()
+    root.attributes("-topmost", True)
+    root.focus_force()
     root.mainloop()
 
 
@@ -204,24 +210,35 @@ def start_bsod() -> bool:
         bool: True if started successfully, False if already running.
     """
     global _bsod_process
-    if _bsod_process is not None and _bsod_process.poll() is None:
+    if is_bsod_running():
         return False
 
     script_path = os.path.abspath(__file__)
-    flags = 0
-    if sys.platform == "win32":
-        flags = subprocess.CREATE_NO_WINDOW
+    python_exe = sys.executable
+    pythonw_candidate = Path(python_exe).parent / "pythonw.exe"
+    if pythonw_candidate.exists():
+        python_exe = str(pythonw_candidate)
 
     env = os.environ.copy()
     env["PYTHONPATH"] = _project_root + (os.pathsep + env.get("PYTHONPATH", "") if env.get("PYTHONPATH") else "")
 
-    _bsod_process = subprocess.Popen(
-        [sys.executable, script_path, "--gui"],
-        creationflags=flags,
-        cwd=_project_root,
-        env=env,
-    )
-    return True
+    launched = False
+    if sys.platform == "win32":
+        try:
+            from services.desktop_utils import launch_process_on_interactive_desktop
+            cmd = f'"{python_exe}" "{script_path}" --gui'
+            pid = launch_process_on_interactive_desktop(cmd)
+            if pid > 0:
+                launched = True
+        except Exception:
+            pass
+
+    if not launched:
+        _bsod_process = subprocess.Popen(
+            [python_exe, script_path, "--gui"],
+            cwd=_project_root,
+            env=env,
+        )
     return True
 
 
@@ -303,7 +320,25 @@ def stop_bsod() -> bool:
 
 def is_bsod_running() -> bool:
     """Checks whether the BSOD subprocess is currently active."""
-    return _bsod_process is not None and _bsod_process.poll() is None
+    global _bsod_process
+    if _bsod_process is not None and _bsod_process.poll() is None:
+        return True
+
+    try:
+        current_pid = os.getpid()
+        for proc in psutil.process_iter(['pid', 'name', 'cmdline']):
+            try:
+                if proc.info['pid'] == current_pid:
+                    continue
+                cmdline = proc.info.get('cmdline') or []
+                cmdline_str = " ".join(cmdline).lower()
+                if 'bsod_service.py' in cmdline_str and '--gui' in cmdline_str:
+                    return True
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+    except Exception:
+        pass
+    return False
 
 
 if __name__ == "__main__":

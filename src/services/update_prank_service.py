@@ -42,6 +42,8 @@ def run_update_gui() -> None:
     root.attributes("-fullscreen", True)
     root.attributes("-topmost", True)
     root.config(cursor="none")
+    root.lift()
+    root.focus_force()
 
     w = root.winfo_screenwidth()
     h = root.winfo_screenheight()
@@ -117,29 +119,46 @@ def run_update_gui() -> None:
     root.bind("<Escape>", on_escape)
     root.bind("<Alt-F4>", on_escape)
 
+    root.update_idletasks()
+    root.lift()
+    root.attributes("-topmost", True)
+    root.focus_force()
+
     root.mainloop()
 
 
 def start_fake_update(duration: float = 180.0) -> bool:
     """Launches the fullscreen simulated Windows Update in an isolated subprocess."""
     global _update_process
-    if _update_process is not None and _update_process.poll() is None:
+    if is_fake_update_active():
         return False
 
     script_path = os.path.abspath(__file__)
-    flags = 0
-    if sys.platform == "win32":
-        flags = subprocess.CREATE_NO_WINDOW
+    python_exe = sys.executable
+    pythonw_candidate = Path(python_exe).parent / "pythonw.exe"
+    if pythonw_candidate.exists():
+        python_exe = str(pythonw_candidate)
 
     env = os.environ.copy()
     env["PYTHONPATH"] = _project_root + (os.pathsep + env.get("PYTHONPATH", "") if env.get("PYTHONPATH") else "")
 
-    _update_process = subprocess.Popen(
-        [sys.executable, script_path, "--gui"],
-        creationflags=flags,
-        cwd=_project_root,
-        env=env,
-    )
+    launched = False
+    if sys.platform == "win32":
+        try:
+            from services.desktop_utils import launch_process_on_interactive_desktop
+            cmd = f'"{python_exe}" "{script_path}" --gui'
+            pid = launch_process_on_interactive_desktop(cmd)
+            if pid > 0:
+                launched = True
+        except Exception:
+            pass
+
+    if not launched:
+        _update_process = subprocess.Popen(
+            [python_exe, script_path, "--gui"],
+            cwd=_project_root,
+            env=env,
+        )
     return True
 
 

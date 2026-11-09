@@ -57,6 +57,11 @@ _account_manager: Optional[AccountManager] = None
 _antigravity_client: Optional[AntigravityClient] = None
 _action_lock = asyncio.Lock()
 
+# Aliases for backwards compatibility with test suites
+_process_manager_instance = _process_manager
+_account_manager_instance = _account_manager
+_client_instance = _antigravity_client
+
 
 def get_process_manager() -> AntigravityProcessManager:
     global _process_manager
@@ -314,6 +319,7 @@ async def handle_account_select(cb: CallbackQuery, callback_data: AccountCallbac
         accounts = await account_mgr.list_accounts()
 
         target_acc = None
+
         target_id = callback_data.account_id
         if target_id.startswith("idx_"):
             try:
@@ -355,6 +361,9 @@ async def handle_account_select(cb: CallbackQuery, callback_data: AccountCallbac
             "👥 *Список аккаунтов обновлен:*",
             reply_markup=get_accounts_keyboard(accounts, active_email=active_email, autorot_enabled=autorot_enabled),
         )
+
+
+cb_account = handle_account_select
 
 
 # --- Авто-ротация ---

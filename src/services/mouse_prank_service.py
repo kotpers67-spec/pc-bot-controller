@@ -155,14 +155,9 @@ class MousePrankService:
                     self._last_phys[1] = info.pt.y
 
                     if dx != 0 or dy != 0:
-                        self._step_counter += 1
-                        # Drunken wobble wave
-                        wobble_x = math.sin(self._step_counter * 0.15) * 4.0
-                        wobble_y = math.cos(self._step_counter * 0.15) * 4.0
-
-                        # Invert axes + drunken weave
-                        new_x = self._fake_pos[0] - dx + int(wobble_x)
-                        new_y = self._fake_pos[1] - dy + int(wobble_y)
+                        # Чистая зеркальная инверсия осей X и Y без кружения
+                        new_x = self._fake_pos[0] - dx
+                        new_y = self._fake_pos[1] - dy
 
                         self._fake_pos[0] = max(0, min(screen_w - 1, new_x))
                         self._fake_pos[1] = max(0, min(screen_h - 1, new_y))
