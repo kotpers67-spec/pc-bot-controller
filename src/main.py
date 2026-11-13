@@ -92,12 +92,25 @@ async def main():
     except Exception as e:
         logger.warning("Could not set bot commands: %s", e)
 
+    # Start background proxy watchdog to guarantee 24/7 connectivity without VPN
+    async def _proxy_watchdog():
+        from src.services.proxy_service import ensure_local_proxy_running
+        while True:
+            try:
+                ensure_local_proxy_running(10800)
+            except Exception as ex:
+                logger.debug("Proxy watchdog error: %s", ex)
+            await asyncio.sleep(5)
+
+    watchdog_task = asyncio.create_task(_proxy_watchdog())
+
     logger.info("Bot is ready. Starting polling loop...")
     try:
         # Delete webhook if any was set previously to allow polling
         await bot.delete_webhook(drop_pending_updates=True)
         await dp.start_polling(bot, allowed_updates=["message", "callback_query"])
     finally:
+        watchdog_task.cancel()
         await bot.session.close()
         logger.info("Bot session closed.")
 

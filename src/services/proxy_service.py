@@ -17,8 +17,19 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_PROXY_HOST = "127.0.0.1"
 DEFAULT_PROXY_PORT = 10800
-BASE_DIR = Path(__file__).resolve().parent.parent
-CIADPI_PATH = BASE_DIR / "tools" / "byedpi" / "ciadpi.exe"
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+CIADPI_CANDIDATE_PATHS = [
+    PROJECT_ROOT / "tools" / "byedpi" / "ciadpi.exe",
+    PROJECT_ROOT / "src" / "tools" / "byedpi" / "ciadpi.exe",
+    Path(r"F:\Projects\telegram-pc-controller\tools\byedpi\ciadpi.exe"),
+]
+
+def get_ciadpi_executable() -> Optional[Path]:
+    """Finds the first existing ciadpi.exe binary among candidate paths."""
+    for path in CIADPI_CANDIDATE_PATHS:
+        if path.is_file():
+            return path
+    return None
 
 # Standard DPI bypass flags optimized for Telegram Bot API
 CIADPI_ARGS = [
@@ -65,12 +76,13 @@ def start_local_proxy(port: int = DEFAULT_PROXY_PORT, wait_timeout: float = 4.0)
         logger.info("[PROXY] Local SOCKS5 proxy is already listening on %s:%d", DEFAULT_PROXY_HOST, port)
         return True
 
-    if not CIADPI_PATH.is_file():
-        logger.error("[PROXY] ciadpi.exe not found at %s", CIADPI_PATH)
+    ciadpi_exe = get_ciadpi_executable()
+    if not ciadpi_exe:
+        logger.error("[PROXY] ciadpi.exe not found in any candidate locations: %s", [str(p) for p in CIADPI_CANDIDATE_PATHS])
         return False
 
     cmd = [
-        str(CIADPI_PATH),
+        str(ciadpi_exe),
         "-i", DEFAULT_PROXY_HOST,
         "-p", str(port),
         "--split", "1",

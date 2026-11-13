@@ -60,9 +60,14 @@ def resolve_telegram_proxy(configured_url: Optional[str] = None) -> Optional[str
     """
     Resolves the Telegram API proxy URL following the precedence:
     1. Explicit `configured_url` argument (or `TELEGRAM_PROXY_URL` in settings/.env if configured_url is None).
-    2. Auto-detection on localhost (127.0.0.1:10808 socks5, then 127.0.0.1:7890 http).
+    2. Auto-detection on localhost:
+       - ByeDPI (127.0.0.1:10800) self-healed and verified.
+       - V2Ray / Xray (127.0.0.1:10808 socks5).
+       - Clash / Mihomo (127.0.0.1:7890 http).
     3. Direct connection fallback with a logging warning.
     """
+    from src.services.proxy_service import ensure_local_proxy_running
+
     proxy_val = configured_url
     if proxy_val is None:
         proxy_val = getattr(settings, "telegram_proxy_url", None)
@@ -70,18 +75,25 @@ def resolve_telegram_proxy(configured_url: Optional[str] = None) -> Optional[str
     # 1. Configured URL
     if proxy_val and str(proxy_val).strip():
         resolved = str(proxy_val).strip()
+        if "10800" in resolved:
+            ensure_local_proxy_running(10800)
         logger.info("Using configured Telegram proxy: %s", resolved)
         return resolved
 
-    # 2. Auto-detection
+    # 2. Check if local ByeDPI can be auto-started or is open
+    if ensure_local_proxy_running(10800):
+        logger.info("Auto-started / verified ByeDPI SOCKS5 proxy on 127.0.0.1:10800")
+        return "socks5://127.0.0.1:10800"
+
+    # 3. Other local proxy candidates
     for host, port, url, desc in LOCAL_PROXY_CANDIDATES:
         if check_port_open(host, port):
             logger.info("Auto-detected local %s proxy at %s:%d -> %s", desc, host, port, url)
             return url
 
-    # 3. Direct connection fallback
+    # 4. Direct connection fallback
     logger.warning(
-        "No Telegram proxy configured and no local proxy detected on ports 10808/7890. "
+        "No Telegram proxy configured and no local proxy detected. "
         "Connecting directly to Telegram API."
     )
     return None
