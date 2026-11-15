@@ -43,6 +43,9 @@ def get_main_reply_keyboard() -> ReplyKeyboardMarkup:
     """
     builder = ReplyKeyboardBuilder()
     builder.row(
+        KeyboardButton(text="📊 Интерактивный виджет"),
+    )
+    builder.row(
         KeyboardButton(text="📊 Статус ПК"),
         KeyboardButton(text="📸 Скриншот"),
     )
@@ -76,6 +79,9 @@ def get_main_menu_keyboard() -> InlineKeyboardMarkup:
     Главное интерактивное инлайн-меню управления ПК и Antigravity.
     """
     builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(text="📊 Интерактивный виджет", callback_data="menu_widget"),
+    )
     builder.row(
         InlineKeyboardButton(text="🚨 СБРОСИТЬ ВСЁ", callback_data="panic_cancel_all"),
     )

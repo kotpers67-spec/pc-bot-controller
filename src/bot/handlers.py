@@ -15,6 +15,15 @@ from src.core.config import settings
 from src.core.antigravity_client import AntigravityClient
 from src.core.process_manager import AntigravityProcessManager, ProcessStatus
 from src.core.account_manager import AccountManager
+from src.core.discovery import AntigravityDiscovery
+from src.services.widget_service import (
+    build_compact_widget_text,
+    get_widget_keyboard,
+    try_send_html_widget,
+    start_auto_refresh,
+    stop_auto_refresh,
+    is_auto_refresh_running,
+)
 from src.services import (
     system_service,
     screen_service,
@@ -75,6 +84,16 @@ def get_account_manager() -> AccountManager:
     if _account_manager is None:
         _account_manager = AccountManager()
     return _account_manager
+
+
+_discovery: Optional[AntigravityDiscovery] = None
+
+
+def get_discovery() -> AntigravityDiscovery:
+    global _discovery
+    if _discovery is None:
+        _discovery = AntigravityDiscovery()
+    return _discovery
 
 
 def get_client() -> AntigravityClient:
@@ -397,6 +416,100 @@ async def toggle_autorotation(event: Message | CallbackQuery):
         await _safe_edit_text(event, text, reply_markup=kb)
     else:
         await event.answer(text, parse_mode="Markdown", reply_markup=kb)
+
+
+# ---------------------------------------------------------------------------
+# Интерактивные виджеты (Inline Live-пульт, Bot API 10.4 HTML, WebApp)
+# ---------------------------------------------------------------------------
+
+@router.message(Command("widget"))
+@router.message(F.text == "📊 Интерактивный виджет")
+@router.callback_query(F.data == "menu_widget")
+async def cmd_interactive_widget(event: Message | CallbackQuery):
+    if isinstance(event, CallbackQuery):
+        await event.answer()
+
+    discovery = get_discovery()
+    acc_mgr = get_account_manager()
+    webapp_url = getattr(settings, "telegram_webapp_url", None)
+
+    text = await build_compact_widget_text(
+        discovery_service=discovery,
+        account_manager=acc_mgr,
+        auto_refresh_active=False
+    )
+    kb = get_widget_keyboard(auto_refresh_active=False, webapp_url=webapp_url)
+
+    if isinstance(event, CallbackQuery):
+        await _safe_edit_text(event, text, reply_markup=kb)
+    else:
+        await event.answer(text, parse_mode="Markdown", reply_markup=kb)
+
+
+@router.callback_query(F.data == "widget_refresh")
+async def on_widget_refresh(cb: CallbackQuery):
+    await cb.answer("Данные обновлены")
+    discovery = get_discovery()
+    acc_mgr = get_account_manager()
+    webapp_url = getattr(settings, "telegram_webapp_url", None)
+    is_auto = is_auto_refresh_running(cb.message.chat.id, cb.message.message_id)
+
+    text = await build_compact_widget_text(
+        discovery_service=discovery,
+        account_manager=acc_mgr,
+        auto_refresh_active=is_auto
+    )
+    kb = get_widget_keyboard(auto_refresh_active=is_auto, webapp_url=webapp_url)
+    await _safe_edit_text(cb, text, reply_markup=kb)
+
+
+@router.callback_query(F.data == "widget_toggle_auto")
+async def on_widget_toggle_auto(cb: CallbackQuery):
+    chat_id = cb.message.chat.id
+    msg_id = cb.message.message_id
+    discovery = get_discovery()
+    acc_mgr = get_account_manager()
+    webapp_url = getattr(settings, "telegram_webapp_url", None)
+
+    if is_auto_refresh_running(chat_id, msg_id):
+        stop_auto_refresh(chat_id, msg_id)
+        await cb.answer("Авто-обновление остановлено")
+        text = await build_compact_widget_text(
+            discovery_service=discovery,
+            account_manager=acc_mgr,
+            auto_refresh_active=False
+        )
+        kb = get_widget_keyboard(auto_refresh_active=False, webapp_url=webapp_url)
+        await _safe_edit_text(cb, text, reply_markup=kb)
+    else:
+        await cb.answer("Живой режим запущен (обновление каждые 2.5 с)")
+        text = await build_compact_widget_text(
+            discovery_service=discovery,
+            account_manager=acc_mgr,
+            auto_refresh_active=True
+        )
+        kb = get_widget_keyboard(auto_refresh_active=True, webapp_url=webapp_url)
+        await _safe_edit_text(cb, text, reply_markup=kb)
+        await start_auto_refresh(
+            bot=cb.bot,
+            chat_id=chat_id,
+            message_id=msg_id,
+            discovery_service=discovery,
+            account_manager=acc_mgr,
+            webapp_url=webapp_url,
+            max_cycles=30
+        )
+
+
+@router.callback_query(F.data == "widget_screenshot")
+async def on_widget_screenshot(cb: CallbackQuery):
+    await cb.answer("📸 Делаю снимок экрана...")
+    try:
+        shot_bytes = screen_service.take_screenshot()
+        photo = BufferedInputFile(shot_bytes, filename="pc_monitor.jpg")
+        await cb.message.answer_photo(photo, caption="📸 *Снимок экрана*", parse_mode="Markdown")
+    except Exception as e:
+        await cb.message.answer(f"❌ Ошибка захвата: `{e}`", parse_mode="Markdown")
 
 
 # ---------------------------------------------------------------------------

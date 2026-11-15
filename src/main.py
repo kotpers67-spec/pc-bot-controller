@@ -40,6 +40,7 @@ logger = logging.getLogger("antigravity_bot")
 async def set_bot_commands(bot: Bot):
     commands = [
         BotCommand(command="start", description="Главное меню и пульт"),
+        BotCommand(command="widget", description="Интерактивный live-виджет"),
         BotCommand(command="antigravity", description="Управление Antigravity"),
         BotCommand(command="launch", description="Включить Antigravity"),
         BotCommand(command="stop", description="Выключить Antigravity"),
@@ -104,12 +105,26 @@ async def main():
 
     watchdog_task = asyncio.create_task(_proxy_watchdog())
 
+    # Start local WebApp dashboard server
+    from src.services.webapp_server import WebAppServer
+    from src.core.account_manager import AccountManager
+    acc_mgr = AccountManager()
+    webapp_server = WebAppServer(discovery_service=discovery, account_manager=acc_mgr, port=settings.webapp_port)
+    try:
+        await webapp_server.start()
+    except Exception as ex:
+        logger.warning("Could not start WebApp server: %s", ex)
+
     logger.info("Bot is ready. Starting polling loop...")
     try:
         # Delete webhook if any was set previously to allow polling
         await bot.delete_webhook(drop_pending_updates=True)
         await dp.start_polling(bot, allowed_updates=["message", "callback_query"])
     finally:
+        try:
+            await webapp_server.stop()
+        except Exception:
+            pass
         watchdog_task.cancel()
         await bot.session.close()
         logger.info("Bot session closed.")

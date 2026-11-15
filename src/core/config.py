@@ -16,6 +16,8 @@ class Settings(BaseSettings):
         default_factory=lambda: ["Amnezia", "wintun", "WireGuard", "tun"],
         alias="VPN_INTERFACE_KEYWORDS"
     )
+    telegram_webapp_url: Optional[str] = Field(default=None, alias="TELEGRAM_WEBAPP_URL")
+    webapp_port: int = Field(default=8090, alias="WEBAPP_PORT")
 
     model_config = SettingsConfigDict(
         env_file=os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), ".env"),

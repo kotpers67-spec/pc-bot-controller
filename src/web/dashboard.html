@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Antigravity PC Controller</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --bg: #0d0d0d;
+      --card-bg: #161616;
+      --border: rgba(255, 255, 255, 0.08);
+      --text-primary: #ffffff;
+      --text-secondary: #e2e8f0;
+      --text-muted: #94a3b8;
+      --accent-blue: #3b82f6;
+      --accent-green: #10b981;
+      --accent-red: #ef4444;
+      --radius: 12px;
+      --radius-sm: 8px;
+      --font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      background-color: var(--bg);
+      color: var(--text-primary);
+      font-family: var(--font-family);
+      line-height: 1.4;
+      padding: 16px;
+      overflow-x: hidden;
+      font-size: 14px;
+    }
+
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 16px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .header-title {
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--text-primary);
+    }
+
+    .badge-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 8px;
+      background: rgba(16, 185, 129, 0.12);
+      border: 1px solid rgba(16, 185, 129, 0.25);
+      border-radius: 9999px;
+      font-size: 12px;
+      color: var(--accent-green);
+      font-weight: 500;
+    }
+
+    .badge-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent-green);
+    }
+
+    .grid-metrics {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px;
+    }
+
+    .card-label {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .card-value {
+      font-size: 20px;
+      font-weight: 600;
+      color: var(--text-primary);
+      font-variant-numeric: tabular-nums;
+      margin-bottom: 6px;
+    }
+
+    .card-sub {
+      font-size: 11px;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 6px;
+      background: rgba(255, 255, 255, 0.06);
+      border-radius: 9999px;
+      overflow: hidden;
+      margin-top: 6px;
+    }
+
+    .progress-fill {
+      height: 100%;
+      background: var(--accent-blue);
+      border-radius: 9999px;
+      transition: width 0.3s ease;
+    }
+
+    .chart-box {
+      margin-top: 8px;
+      height: 36px;
+      width: 100%;
+    }
+
+    .section-title {
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      margin: 16px 0 8px;
+    }
+
+    .status-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 0;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+      font-size: 13px;
+    }
+
+    .status-row:last-child {
+      border-bottom: none;
+    }
+
+    .status-row-title {
+      color: var(--text-secondary);
+    }
+
+    .status-row-val {
+      font-weight: 500;
+      color: var(--text-primary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .btn-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+      margin-top: 16px;
+    }
+
+    .btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid var(--border);
+      color: var(--text-primary);
+      padding: 12px;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .btn:active {
+      background: rgba(255, 255, 255, 0.12);
+    }
+
+    .btn-danger {
+      background: rgba(239, 68, 68, 0.12);
+      border-color: rgba(239, 68, 68, 0.3);
+      color: #fca5a5;
+    }
+
+    .btn-danger:active {
+      background: rgba(239, 68, 68, 0.25);
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #262626;
+      border: 1px solid var(--border);
+      color: var(--text-primary);
+      padding: 8px 16px;
+      border-radius: 9999px;
+      font-size: 12px;
+      display: none;
+      z-index: 100;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="header-title">PC & Antigravity Remote</div>
+    <div class="badge-status" id="connectionBadge">
+      <div class="badge-dot"></div>
+      <span id="connectionText">В сети</span>
+    </div>
+  </div>
+
+  <div class="grid-metrics">
+    <div class="card">
+      <div class="card-label"><span>CPU</span><span id="cpuFreq">3.6 GHz</span></div>
+      <div class="card-value" id="cpuVal">0%</div>
+      <div class="progress-track">
+        <div class="progress-fill" id="cpuBar" style="width: 0%;"></div>
+      </div>
+      <canvas class="chart-box" id="cpuCanvas"></canvas>
+    </div>
+
+    <div class="card">
+      <div class="card-label"><span>RAM</span><span id="ramTotal">32 GB</span></div>
+      <div class="card-value" id="ramVal">0%</div>
+      <div class="progress-track">
+        <div class="progress-fill" id="ramBar" style="width: 0%;"></div>
+      </div>
+      <canvas class="chart-box" id="ramCanvas"></canvas>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="section-title">Состояние Antigravity</div>
+    <div class="status-row">
+      <span class="status-row-title">Процесс IDE</span>
+      <span class="status-row-val" id="agProcess">🟢 Онлайн (PID: 3776)</span>
+    </div>
+    <div class="status-row">
+      <span class="status-row-title">Активный аккаунт</span>
+      <span class="status-row-val" id="agAccount">kotpe.dev@gmail.com</span>
+    </div>
+    <div class="status-row">
+      <span class="status-row-title">Квота Gemini Flash</span>
+      <span class="status-row-val" id="agQuota">85% (13.6K / 16K)</span>
+    </div>
+    <div class="status-row">
+      <span class="status-row-title">Авто-ротация при 429</span>
+      <span class="status-row-val" id="agAutoRot">🟢 Активна</span>
+    </div>
+  </div>
+
+  <div class="btn-grid">
+    <button class="btn" onclick="sendAction('refresh')">🔄 Обновить</button>
+    <button class="btn" onclick="sendAction('screenshot')">📸 Скриншот</button>
+    <button class="btn" onclick="sendAction('rotate_acc')">⚡ Сменить аккаунт</button>
+    <button class="btn" onclick="sendAction('toggle_autorot')">🔁 Авто-ротация</button>
+    <button class="btn" onclick="sendAction('mute_audio')">🔇 Звук Mute</button>
+    <button class="btn btn-danger" onclick="sendAction('panic')">🚨 Паника (Сброс)</button>
+  </div>
+
+  <div class="toast" id="toastMsg">Готово</div>
+
+  <script>
+    const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+    if (tg) {
+      tg.expand();
+      tg.ready();
+    }
+
+    const cpuHistory = new Array(30).fill(0);
+    const ramHistory = new Array(30).fill(0);
+
+    function drawSparkline(canvasId, data, color) {
+      const cvs = document.getElementById(canvasId);
+      if (!cvs) return;
+      const ctx = cvs.getContext('2d');
+      const w = cvs.width = cvs.clientWidth * window.devicePixelRatio;
+      const h = cvs.height = cvs.clientHeight * window.devicePixelRatio;
+      ctx.clearRect(0, 0, w, h);
+      ctx.lineWidth = 1.5 * window.devicePixelRatio;
+      ctx.strokeStyle = color;
+      ctx.beginPath();
+      const step = w / (data.length - 1);
+      for (let i = 0; i < data.length; i++) {
+        const x = i * step;
+        const y = h - (data[i] / 100) * h;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+
+    async function fetchTelemetry() {
+      try {
+        const resp = await fetch('/api/status');
+        if (resp.ok) {
+          const data = await resp.json();
+          updateUI(data);
+          return;
+        }
+      } catch (e) {
+        // Fallback for standalone / disconnected mode
+      }
+    }
+
+    function updateUI(data) {
+      if (data.cpu !== undefined) {
+        document.getElementById('cpuVal').textContent = Math.round(data.cpu) + '%';
+        document.getElementById('cpuBar').style.width = data.cpu + '%';
+        cpuHistory.shift();
+        cpuHistory.push(data.cpu);
+        drawSparkline('cpuCanvas', cpuHistory, '#3b82f6');
+      }
+      if (data.ram !== undefined) {
+        document.getElementById('ramVal').textContent = Math.round(data.ram) + '%';
+        document.getElementById('ramBar').style.width = data.ram + '%';
+        ramHistory.shift();
+        ramHistory.push(data.ram);
+        drawSparkline('ramCanvas', ramHistory, '#10b981');
+      }
+      if (data.antigravity) {
+        document.getElementById('agProcess').textContent = data.antigravity.running ? `🟢 Онлайн (PID: ${data.antigravity.pid})` : '🔴 Выключен';
+        document.getElementById('agAccount').textContent = data.antigravity.active_email || 'Не определен';
+        document.getElementById('agAutoRot').textContent = data.antigravity.autorot ? '🟢 Активна' : '⚪ Выключена';
+      }
+    }
+
+    async function sendAction(act) {
+      showToast('Команда отправлена: ' + act);
+      if (tg && tg.HapticFeedback) {
+        tg.HapticFeedback.impactOccurred('medium');
+      }
+      try {
+        await fetch('/api/action', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({action: act})
+        });
+      } catch (e) {}
+    }
+
+    function showToast(text) {
+      const t = document.getElementById('toastMsg');
+      t.textContent = text;
+      t.style.display = 'block';
+      setTimeout(() => { t.style.display = 'none'; }, 2000);
+    }
+
+    setInterval(fetchTelemetry, 2500);
+    fetchTelemetry();
+  </script>
+</body>
+</html>
