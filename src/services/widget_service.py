@@ -7,6 +7,7 @@ Implements:
 """
 import asyncio
 import datetime
+import json
 import logging
 import os
 import shutil
@@ -28,6 +29,52 @@ logger = logging.getLogger(__name__)
 
 # Active background auto-refresh tasks: {(chat_id, message_id): asyncio.Task}
 _active_refresh_tasks: Dict[Tuple[int, int], asyncio.Task] = {}
+
+
+def get_official_widget_html() -> str:
+    """Loads compliant single-document HTML widget matching /bots/widgets.md."""
+    widget_file = os.path.join(
+        os.path.dirname(os.path.dirname(__file__)),
+        "widgets",
+        "pc_controller_widget.html"
+    )
+    if os.path.exists(widget_file):
+        with open(widget_file, "r", encoding="utf-8") as f:
+            return f.read()
+    return "<div><h3>Antigravity</h3></div>"
+
+
+async def get_widget_chat_data(discovery_service=None, account_manager=None) -> str:
+    """Builds chat_data JSON payload (< 1024 bytes) for TelegramWidget state."""
+    cpu_pct = psutil.cpu_percent(interval=None)
+    vm = psutil.virtual_memory()
+
+    ag_status = "Offline"
+    if discovery_service:
+        try:
+            inst = await discovery_service.get_instance()
+            if inst:
+                ag_status = f"Online :{inst.port}"
+        except Exception:
+            pass
+
+    active_email = "None"
+    if account_manager:
+        try:
+            acc = account_manager.get_active_account()
+            if acc:
+                active_email = acc.email
+        except Exception:
+            pass
+
+    payload = {
+        "cpu": round(cpu_pct, 1),
+        "ram": round(vm.percent, 1),
+        "status": ag_status,
+        "email": active_email,
+        "quota": "Active"
+    }
+    return json.dumps(payload, ensure_ascii=False)
 
 
 def render_ascii_bar(percent: float, length: int = 10) -> str:
@@ -157,41 +204,80 @@ def get_widget_keyboard(
 async def try_send_html_widget(
     bot: Bot,
     chat_id: int,
-    html_content: Optional[str] = None
+    html_content: Optional[str] = None,
+    chat_data: Optional[str] = None
 ) -> Tuple[bool, str]:
     """
     Attempts to send Bot API 10.4 HTML widget via sendWidget method.
+    Complies with /bots/widgets.md specifications.
     Returns (True, "OK") if delivered, or (False, error_reason) on restriction.
     """
     if not html_content:
-        html_content = (
-            "<div style='font-family:sans-serif;padding:12px;background:#161616;color:#fff;border-radius:8px;'>"
-            "<h4>Antigravity Live Telemetry</h4>"
-            "<p>Host online. Interactive QuickJS sandbox.</p>"
-            "</div>"
-        )
+        html_content = get_official_widget_html()
 
     url = f"https://api.telegram.org/bot{bot.token}/sendWidget"
     payload = {
         "chat_id": chat_id,
-        "html": html_content
+        "html": html_content,
+        "allow_queries": True,
+        "width": 0,
+        "height": 0
     }
+    if chat_data:
+        payload["chat_data"] = chat_data
 
     try:
-        if bot.session:
-            # Send using bot's configured session/proxy
-            async with aiohttp.ClientSession() as session:
-                async with session.post(url, json=payload, timeout=5) as resp:
-                    data = await resp.json()
-                    if data.get("ok"):
-                        return True, "Widget delivered"
-                    err = data.get("description", "Unknown error")
-                    return False, err
+        from src.bot.proxy import resolve_telegram_proxy
+        proxy_url = resolve_telegram_proxy()
+        connector = None
+        if proxy_url and proxy_url.startswith("socks5://"):
+            from aiohttp_socks import ProxyConnector
+            connector = ProxyConnector.from_url(proxy_url)
+
+        async with aiohttp.ClientSession(connector=connector) as session:
+            async with session.post(url, json=payload, timeout=5) as resp:
+                data = await resp.json()
+                if data.get("ok"):
+                    return True, "Widget delivered"
+                err = data.get("description", "Unknown error")
+                return False, err
     except Exception as ex:
         logger.warning("try_send_html_widget error: %s", ex)
         return False, str(ex)
 
-    return False, "Session unavailable"
+
+async def edit_message_widget_data(
+    bot: Bot,
+    chat_id: int,
+    message_id: int,
+    chat_data: str
+) -> Tuple[bool, str]:
+    """
+    Updates the chat state of a sent widget via editMessageWidgetData.
+    Triggers chatDataChanged event inside the widget without reloading.
+    """
+    url = f"https://api.telegram.org/bot{bot.token}/editMessageWidgetData"
+    payload = {
+        "chat_id": chat_id,
+        "message_id": message_id,
+        "chat_data": chat_data
+    }
+    try:
+        from src.bot.proxy import resolve_telegram_proxy
+        proxy_url = resolve_telegram_proxy()
+        connector = None
+        if proxy_url and proxy_url.startswith("socks5://"):
+            from aiohttp_socks import ProxyConnector
+            connector = ProxyConnector.from_url(proxy_url)
+
+        async with aiohttp.ClientSession(connector=connector) as session:
+            async with session.post(url, json=payload, timeout=5) as resp:
+                data = await resp.json()
+                if data.get("ok"):
+                    return True, "Widget data updated"
+                return False, data.get("description", "Error")
+    except Exception as ex:
+        return False, str(ex)
 
 
 async def start_auto_refresh(

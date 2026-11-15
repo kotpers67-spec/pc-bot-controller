@@ -1,0 +1,168 @@
+<style>
+  :root {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 0;
+    padding: 8px 12px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: var(--tg-theme-text-color, #ffffff);
+    background: transparent;
+    padding-bottom: max(8px, env(safe-area-inset-bottom, 0px));
+    padding-right: max(12px, var(--tg-content-safe-area-corner-right, 0px));
+  }
+  .w-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid var(--tg-theme-section-separator-color, rgba(255,255,255,0.1));
+    padding-bottom: 6px;
+    margin-bottom: 8px;
+  }
+  .w-title {
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  .w-badge {
+    font-size: 11px;
+    padding: 2px 6px;
+    border-radius: 9999px;
+    background: var(--tg-theme-secondary-bg-color, rgba(255,255,255,0.08));
+    color: var(--tg-theme-accent-text-color, #38bdf8);
+    font-variant-numeric: tabular-nums;
+  }
+  .w-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+  .w-card {
+    background: var(--tg-theme-secondary-bg-color, rgba(255,255,255,0.05));
+    border-radius: 8px;
+    padding: 6px 8px;
+  }
+  .w-card-lbl {
+    font-size: 10px;
+    color: var(--tg-theme-hint-color, #94a3b8);
+    margin-bottom: 2px;
+  }
+  .w-card-val {
+    font-size: 14px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .w-bar {
+    height: 4px;
+    border-radius: 9999px;
+    background: rgba(255,255,255,0.1);
+    overflow: hidden;
+    margin-top: 4px;
+  }
+  .w-bar-fill {
+    height: 100%;
+    background: var(--tg-theme-button-color, #3b82f6);
+    border-radius: 9999px;
+    transition: width 0.3s ease;
+  }
+  .w-info {
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--tg-theme-hint-color, #cbd5e1);
+    margin-bottom: 8px;
+  }
+  .w-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .w-btn {
+    border: none;
+    border-radius: 6px;
+    padding: 8px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    background: var(--tg-theme-button-color, #3b82f6);
+    color: var(--tg-theme-button-text-color, #ffffff);
+    text-align: center;
+  }
+  .w-btn:active {
+    opacity: 0.8;
+  }
+  .w-btn-sec {
+    background: var(--tg-theme-secondary-bg-color, rgba(255,255,255,0.1));
+    color: var(--tg-theme-text-color, #ffffff);
+  }
+  .w-btn-danger {
+    background: var(--tg-theme-destructive-text-color, #ef4444);
+    color: #ffffff;
+  }
+</style>
+
+<div class="w-header">
+  <span class="w-title">🖥️ Antigravity Controller</span>
+  <span class="w-badge" id="agStatus">Online</span>
+</div>
+
+<div class="w-grid">
+  <div class="w-card">
+    <div class="w-card-lbl">CPU Usage</div>
+    <div class="w-card-val" id="cpuVal">0%</div>
+    <div class="w-bar"><div class="w-bar-fill" id="cpuBar" style="width:0%"></div></div>
+  </div>
+  <div class="w-card">
+    <div class="w-card-lbl">RAM Usage</div>
+    <div class="w-card-val" id="ramVal">0%</div>
+    <div class="w-bar"><div class="w-bar-fill" id="ramBar" style="width:0%"></div></div>
+  </div>
+</div>
+
+<div class="w-info" id="wDetails">
+  Аккаунт: Loading...<br>
+  Квоты: Active
+</div>
+
+<div class="w-actions">
+  <button class="w-btn w-btn-sec" onclick="req('refresh')">🔄 Обновить</button>
+  <button class="w-btn w-btn-sec" onclick="req('screen')">📸 Снимок</button>
+  <button class="w-btn" onclick="req('rotate')">⚡ Сменить</button>
+  <button class="w-btn w-btn-danger" onclick="req('panic')">🚨 Сброс</button>
+</div>
+
+<script>
+  function render(data) {
+    if (!data) return;
+    if (data.cpu !== undefined) {
+      document.getElementById('cpuVal').textContent = Math.round(data.cpu) + '%';
+      document.getElementById('cpuBar').style.width = data.cpu + '%';
+    }
+    if (data.ram !== undefined) {
+      document.getElementById('ramVal').textContent = Math.round(data.ram) + '%';
+      document.getElementById('ramBar').style.width = data.ram + '%';
+    }
+    if (data.status) {
+      document.getElementById('agStatus').textContent = data.status;
+    }
+    if (data.email) {
+      document.getElementById('wDetails').innerHTML = 'Аккаунт: ' + data.email + '<br>Лимит: ' + (data.quota || '100%');
+    }
+  }
+
+  function req(action) {
+    if (typeof TelegramWidget !== 'undefined' && TelegramWidget.request) {
+      if (TelegramWidget.HapticFeedback) TelegramWidget.HapticFeedback.impactOccurred('light');
+      TelegramWidget.request(action);
+    }
+  }
+
+  if (typeof TelegramWidget !== 'undefined') {
+    if (TelegramWidget.chatData) {
+      try { render(JSON.parse(TelegramWidget.chatData)); } catch(e){}
+    }
+    window.addEventListener('chatDataChanged', function() {
+      try { render(JSON.parse(TelegramWidget.chatData)); } catch(e){}
+    });
+  }
+</script>

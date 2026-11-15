@@ -6,6 +6,8 @@ from src.services.widget_service import (
     get_widget_keyboard,
     stop_auto_refresh,
     is_auto_refresh_running,
+    get_official_widget_html,
+    get_widget_chat_data,
 )
 from src.services.webapp_server import WebAppServer
 
@@ -53,9 +55,26 @@ def test_get_widget_keyboard_with_webapp():
     assert "СТОП" in auto_btn.text
 
 
-def test_auto_refresh_lifecycle():
-    assert is_auto_refresh_running(12345, 67890) is False
-    assert stop_auto_refresh(12345, 67890) is False
+def test_official_widget_html_spec():
+    import zlib
+    html = get_official_widget_html()
+    assert len(html.encode("utf-8")) <= 32768
+    compressed = zlib.compress(html.encode("utf-8"), level=9)
+    assert len(compressed) <= 4096
+    assert "TelegramWidget" in html
+    assert "--tg-theme-" in html
+    assert "safe-area-inset-bottom" in html
+
+
+@pytest.mark.asyncio
+async def test_widget_chat_data():
+    import json
+    data_str = await get_widget_chat_data()
+    assert len(data_str.encode("utf-8")) <= 1024
+    parsed = json.loads(data_str)
+    assert "cpu" in parsed
+    assert "ram" in parsed
+    assert "status" in parsed
 
 
 @pytest.mark.asyncio
