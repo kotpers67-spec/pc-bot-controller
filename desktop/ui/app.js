@@ -83,13 +83,26 @@
       body: body !== null ? JSON.stringify(body) : undefined,
     });
   }
-  function applyTheme(theme) {
+  function applyTheme(theme, persist = false) {
     document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem(STORAGE_THEME_KEY, theme);
+    if (persist) {
+      localStorage.setItem(STORAGE_THEME_KEY, theme);
+    }
+  }
+  function getSystemTheme() {
+    return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
   }
   function initTheme() {
     const saved = localStorage.getItem(STORAGE_THEME_KEY);
-    applyTheme(saved === 'light' ? 'light' : 'dark');
+    applyTheme(saved === 'light' || saved === 'dark' ? saved : getSystemTheme(), false);
+    if (window.matchMedia) {
+      const mq = window.matchMedia('(prefers-color-scheme: dark)');
+      mq.addEventListener?.('change', () => {
+        if (!localStorage.getItem(STORAGE_THEME_KEY)) {
+          applyTheme(getSystemTheme(), false);
+        }
+      });
+    }
     const toggleBtn = $('#theme-toggle');
     if (!toggleBtn) return;
     toggleBtn.addEventListener('click', (e) => {
@@ -97,7 +110,7 @@
       const next = current === 'dark' ? 'light' : 'dark';
       const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       if (!document.startViewTransition || reduced) {
-        applyTheme(next);
+        applyTheme(next, true);
         return;
       }
       const x = e.clientX || window.innerWidth / 2;
@@ -107,7 +120,7 @@
         Math.max(y, window.innerHeight - y)
       );
       const transition = document.startViewTransition(() => {
-        applyTheme(next);
+        applyTheme(next, true);
       });
       transition.ready.then(() => {
         document.documentElement.animate(
@@ -544,6 +557,7 @@
         </div>
         <div class="prank-btns">
           <button type="button" class="keycap-btn ${isSelected ? 'primary-cta' : ''}" data-ble-connect="${escapeHtml(dev.address)}" title="Подключиться к устройству и автоматически подобрать характеристики управления">${isSelected ? 'Подключено' : 'Подключить'}</button>
+          <button type="button" class="keycap-btn" data-ble-manage="${escapeHtml(dev.address)}" title="Открыть управление этим устройством (цвет, питание, протокол)">Управлять</button>
         </div>
       `;
       list.appendChild(row);
@@ -695,6 +709,25 @@
           input.type = 'password';
           input.classList.add('secret-blurred');
           revealBtn.title = 'Показать (глазик)';
+        }
+        return;
+      }
+      const bleManageBtn = e.target.closest('[data-ble-manage]');
+      if (bleManageBtn) {
+        const address = bleManageBtn.dataset.bleManage;
+        const proto = $('#ble-protocol-select')?.value || 'auto';
+        bleManageBtn.classList.add('is-pressed');
+        bleManageBtn.disabled = true;
+        try {
+          const res = await apiPost('/api/ble/connect', { address, protocol: proto });
+          showToast(`Управление: ${res.device?.name || address}`);
+          await loadBleStatus();
+          $('#ble-control-panel')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        } catch (err) {
+          showToast(`Ошибка подключения BLE: ${err.message}`, 'error');
+        } finally {
+          bleManageBtn.classList.remove('is-pressed');
+          bleManageBtn.disabled = false;
         }
         return;
       }
@@ -864,6 +897,73 @@
         showToast(`Цвет ленты: ${rgb.r}, ${rgb.g}, ${rgb.b}`);
       } catch (err) {
         showToast(`Ошибка: ${err.message}`, 'error');
+      }
+    });
+    $('#btn-apply-custom-effect')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      const mode = $('#effect-custom-select')?.value || 'BREATHE';
+      const rgb = hexToRgb($('#effect-color-primary')?.value || '#8b5cf6');
+      btn.classList.add('is-pressed');
+      btn.disabled = true;
+      try {
+        await apiPost('/api/light/color', rgb);
+        await apiPost('/api/light/mode', { mode });
+        showToast(`Эффект ${mode} применён (цвет ${rgb.r}, ${rgb.g}, ${rgb.b})`);
+        loadLightStatus();
+      } catch (err) {
+        showToast(`Ошибка настройки эффекта: ${err.message}`, 'error');
+      } finally {
+        btn.classList.remove('is-pressed');
+        btn.disabled = false;
+      }
+    });
+    $('#effect-speed')?.addEventListener('input', (e) => {
+      const el = $('#effect-speed-val');
+      if (el) el.textContent = `${e.target.value}%`;
+    });
+    $('#effect-bright')?.addEventListener('input', (e) => {
+      const el = $('#effect-bright-val');
+      if (el) el.textContent = `${e.target.value}%`;
+    });
+    $('#btn-scan-vpn')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.classList.add('is-pressed');
+      btn.disabled = true;
+      const prev = btn.textContent;
+      btn.textContent = 'Поиск серверов...';
+      try {
+        const res = await apiPost('/api/vpn/servers/scan', {});
+        const amzSel = $('#vpn-amnezia-select');
+        const happSel = $('#vpn-happ-select');
+        if (amzSel && Array.isArray(res.amnezia)) {
+          amzSel.innerHTML = '';
+          res.amnezia.forEach((s) => {
+            const opt = document.createElement('option');
+            opt.value = s.name;
+            const ping = s.latency_ms ? ` · ${s.latency_ms} мс` : (s.reachable ? ' · доступен' : ' · недоступен');
+            opt.textContent = `${s.name}${ping}`;
+            amzSel.appendChild(opt);
+          });
+          refreshCustomSelect(amzSel);
+        }
+        if (happSel && Array.isArray(res.happ)) {
+          happSel.innerHTML = '';
+          res.happ.forEach((s) => {
+            const opt = document.createElement('option');
+            opt.value = s.name;
+            const ping = s.latency_ms ? ` · ${s.latency_ms} мс` : (s.reachable ? ' · доступен' : ' · недоступен');
+            opt.textContent = `${s.name}${ping}`;
+            happSel.appendChild(opt);
+          });
+          refreshCustomSelect(happSel);
+        }
+        showToast(`Найдено серверов: Amnezia (${res.amnezia?.length || 0}), Happ (${res.happ?.length || 0})`);
+      } catch (err) {
+        showToast(`Ошибка поиска серверов VPN: ${err.message}`, 'error');
+      } finally {
+        btn.classList.remove('is-pressed');
+        btn.disabled = false;
+        btn.textContent = prev;
       }
     });
     const openRgbInput = $('#openrgb-color-input');
@@ -1075,12 +1175,14 @@
             verSel.appendChild(opt);
           });
           verSel.hidden = false;
+          refreshCustomSelect(verSel);
           if (applyBtn) {
             applyBtn.hidden = false;
             applyBtn.textContent = 'Установить выбранную версию';
           }
         } else if (verSel) {
           verSel.hidden = true;
+          refreshCustomSelect(verSel);
         }
         if (!res.success && releases.length === 0) {
           if (statusEl) statusEl.textContent = res.error || 'Релизы не найдены';
@@ -1309,10 +1411,71 @@
       });
     }
   }
+  function refreshCustomSelect(sel) {
+    if (!sel) return;
+    const wrap = sel.closest('.custom-select');
+    if (!wrap) return;
+    wrap.hidden = sel.hidden;
+    const labelEl = wrap.querySelector('.custom-select-label');
+    const menu = wrap.querySelector('.custom-select-menu');
+    const opts = Array.from(sel.options || []);
+    const activeOpt = opts[sel.selectedIndex] || opts[0];
+    if (labelEl) labelEl.textContent = activeOpt ? activeOpt.textContent : '—';
+    if (!menu) return;
+    menu.innerHTML = '';
+    opts.forEach((opt, idx) => {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = `custom-select-option${idx === sel.selectedIndex ? ' is-selected' : ''}`;
+      item.textContent = opt.textContent;
+      item.addEventListener('click', (e) => {
+        e.stopPropagation();
+        sel.selectedIndex = idx;
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+        refreshCustomSelect(sel);
+        wrap.classList.remove('is-open');
+      });
+      menu.appendChild(item);
+    });
+  }
+  function initCustomSelects() {
+    $$('select').forEach((sel) => {
+      if (sel.dataset.customized === '1') return;
+      sel.dataset.customized = '1';
+      const wrap = document.createElement('div');
+      wrap.className = 'custom-select';
+      if (sel.style.width === '100%') wrap.classList.add('is-full');
+      if (sel.hidden) wrap.hidden = true;
+      const trigger = document.createElement('button');
+      trigger.type = 'button';
+      trigger.className = 'custom-select-trigger';
+      trigger.title = sel.title || '';
+      trigger.innerHTML = `<span class="custom-select-label truncate"></span><svg class="custom-select-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`;
+      const menu = document.createElement('div');
+      menu.className = 'custom-select-menu';
+      sel.parentNode.insertBefore(wrap, sel);
+      sel.classList.add('custom-select-native');
+      wrap.appendChild(sel);
+      wrap.appendChild(trigger);
+      wrap.appendChild(menu);
+      trigger.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const wasOpen = wrap.classList.contains('is-open');
+        $$('.custom-select.is-open').forEach((w) => w.classList.remove('is-open'));
+        if (!wasOpen) wrap.classList.add('is-open');
+      });
+      sel.addEventListener('change', () => refreshCustomSelect(sel));
+      refreshCustomSelect(sel);
+    });
+    document.addEventListener('click', () => {
+      $$('.custom-select.is-open').forEach((w) => w.classList.remove('is-open'));
+    });
+  }
   function init() {
     initTheme();
     initTabs();
     initWindowControls();
+    initCustomSelects();
     initCursorSpotlight();
     initMagneticCtas();
     initScrollReveals();

@@ -347,6 +347,35 @@
               <button type="button" class="keycap-btn" id="btn-apply-rgb">Задать</button>
             </div>
           </div>
+          <div class="divider-line"></div>
+          <div class="rgb-picker-box">
+            <span class="recessed-label">Кастомизация цветов эффектов</span>
+            <select id="effect-custom-select" class="field-input" style="width:100%;" title="Выберите эффект, для которого хотите настроить цвета, скорость и яркость">
+              <option value="BREATHE">Дыхание</option>
+              <option value="RAINBOW">Радуга</option>
+              <option value="LOAD">Нагрузка ПК</option>
+              <option value="FIRE">Камин</option>
+              <option value="AUDIO">Светомузыка</option>
+              <option value="AMBILIGHT">Ambilight</option>
+            </select>
+            <div class="rgb-controls" style="justify-content:space-between;">
+              <div style="display:flex;align-items:center;gap:8px;">
+                <input type="color" id="effect-color-primary" class="color-well" value="#8b5cf6" title="Основной цвет эффекта">
+                <input type="color" id="effect-color-secondary" class="color-well" value="#ec4899" title="Дополнительный цвет эффекта">
+              </div>
+              <button type="button" class="keycap-btn primary-cta" id="btn-apply-custom-effect" title="Применить настроенный цвет и режим эффекта">Применить</button>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:4px;">
+              <label class="card-desc" style="display:flex;flex-direction:column;gap:4px;">
+                <span>Скорость: <b id="effect-speed-val" class="mono">65%</b></span>
+                <input type="range" id="effect-speed" min="10" max="100" value="65">
+              </label>
+              <label class="card-desc" style="display:flex;flex-direction:column;gap:4px;">
+                <span>Яркость: <b id="effect-bright-val" class="mono">90%</b></span>
+                <input type="range" id="effect-bright" min="10" max="100" value="90">
+              </label>
+            </div>
+          </div>
         </article>
         <article class="bento-card col-8" data-reveal style="--i: 1">
           <div class="card-head">
@@ -436,9 +465,8 @@
             <h3 class="card-title">Bluetooth LED-ленты (универсальный сканер)</h3>
             <span class="pill-mini mono" id="ble-conn-pill" title="Текущая подключённая Bluetooth-лента и протокол управления">Не подключена</span>
           </div>
-          <div class="vpn-layout" style="margin-bottom: 14px;">
+          <div class="vpn-layout" id="ble-control-panel" style="margin-bottom: 14px;">
             <div class="btn-row" style="gap: 8px; flex-wrap: wrap;">
-              <button type="button" class="keycap-btn primary-cta" id="btn-ble-scan" title="Просканирует ближайшие Bluetooth LE устройства и определит LED-ленты и лампы">Сканировать Bluetooth</button>
               <select id="ble-protocol-select" class="field-input" style="width: auto; min-width: 190px;" title="Протокол управления лентой (подбирается автоматически, можно сменить вручную при необходимости)">
                 <option value="elk_bledom">ELK-BLEDOM / MELK</option>
                 <option value="triones">Triones / HappyLighting</option>
@@ -454,8 +482,13 @@
               <button type="button" class="keycap-btn" id="btn-ble-color" title="Отправить выбранный цвет на подключённую Bluetooth-ленту">Задать цвет BLE</button>
             </div>
           </div>
+          <div class="divider-line" style="margin: 10px 0;"></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
+            <span class="card-desc">Нажмите «Сканировать Bluetooth» — внизу появится список всех найденных устройств.</span>
+            <button type="button" class="keycap-btn primary-cta" id="btn-ble-scan" title="Просканирует ближайшие Bluetooth LE устройства и определит LED-ленты и лампы">Сканировать Bluetooth</button>
+          </div>
           <div id="ble-devices-list" class="prank-list" style="gap: 8px;">
-            <p class="card-desc" id="ble-empty-hint">Нажмите «Сканировать Bluetooth», чтобы найти рядом умные LED-ленты и автоматически подобрать протокол.</p>
+            <p class="card-desc" id="ble-empty-hint">Список пуст. Нажмите «Сканировать Bluetooth» выше, чтобы найти рядом все устройства.</p>
           </div>
         </article>
       </div>
@@ -546,6 +579,21 @@
               <button type="button" class="keycap-btn" data-api-post="/api/vpn/happ">Включить Happ</button>
               <button type="button" class="keycap-btn" data-api-post="/api/vpn/disconnect">Отключить VPN</button>
               <button type="button" class="keycap-btn" id="btn-refresh-vpn">Проверить IP</button>
+              <button type="button" class="keycap-btn primary-cta" id="btn-scan-vpn" title="Найти профили и серверы в установленных AmneziaVPN и Happ и проверить их доступность (пинг)">Автопоиск серверов</button>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-top:14px;">
+            <div class="recessed-box">
+              <div class="recessed-label">Серверы AmneziaVPN</div>
+              <select id="vpn-amnezia-select" class="field-input" style="width:100%;margin-top:6px;">
+                <option value="default">Amnezia (Сервер 1)</option>
+              </select>
+            </div>
+            <div class="recessed-box">
+              <div class="recessed-label">Серверы Happ</div>
+              <select id="vpn-happ-select" class="field-input" style="width:100%;margin-top:6px;">
+                <option value="default">Happ (антигравити)</option>
+              </select>
             </div>
           </div>
         </article>

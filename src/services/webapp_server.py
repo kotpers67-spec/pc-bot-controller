@@ -250,6 +250,8 @@ class WebAppServer:
         r.add_post("/api/audio/{action}", self.handle_audio)
         r.add_post("/api/power/{action}", self.handle_power)
         r.add_get("/api/vpn/status", self.handle_vpn_status)
+        r.add_get("/api/vpn/servers", self.handle_vpn_servers)
+        r.add_post("/api/vpn/servers/scan", self.handle_vpn_servers_scan)
         r.add_post("/api/vpn/{action}", self.handle_vpn_action)
         r.add_post("/api/prank/{kind}/{state}", self.handle_prank)
         r.add_post("/api/security/{action}", self.handle_security)
@@ -827,10 +829,24 @@ class WebAppServer:
             return web.json_response({"success": True, **info})
         except Exception as exc:
             return web.json_response({"success": False, "error": str(exc)}, status=500)
+    async def handle_vpn_servers(self, request: web.Request) -> web.Response:
+        try:
+            from src.services.vpn_service import scan_vpn_servers_async
+            res = await scan_vpn_servers_async(check_ping=False)
+            return web.json_response(res)
+        except Exception as exc:
+            return web.json_response({"success": False, "error": f"Ошибка чтения серверов VPN: {exc}"}, status=500)
+    async def handle_vpn_servers_scan(self, request: web.Request) -> web.Response:
+        try:
+            from src.services.vpn_service import scan_vpn_servers_async
+            res = await scan_vpn_servers_async(check_ping=True)
+            return web.json_response(res)
+        except Exception as exc:
+            return web.json_response({"success": False, "error": f"Ошибка сканирования серверов VPN: {exc}"}, status=500)
     async def handle_vpn_action(self, request: web.Request) -> web.Response:
         action = request.match_info.get("action")
         if action not in ("amnezia", "happ", "disconnect"):
-            return web.json_response({"success": False, "error": "invalid vpn action"}, status=400)
+            return web.json_response({"success": False, "error": "Неизвестное действие VPN"}, status=400)
         try:
             from src.services.vpn_service import (
                 connect_amnezia_async,
@@ -843,9 +859,11 @@ class WebAppServer:
                 res = await connect_happ_async()
             else:
                 res = await disconnect_all_vpns_async()
-            return web.json_response({"success": True, "action": action, "result": res})
+            ok = bool(res.get("success", True)) if isinstance(res, dict) else bool(res)
+            err = None if ok else (res.get("message") or res.get("error") or "Не удалось выполнить операцию VPN")
+            return web.json_response({"success": ok, "action": action, "result": res, "error": err})
         except Exception as exc:
-            return web.json_response({"success": False, "error": str(exc)}, status=500)
+            return web.json_response({"success": False, "error": f"Ошибка управления VPN: {exc}"}, status=500)
     def _run_prank_sync(self, kind: str, state: str) -> bool:
         if kind == "bsod":
             from src.services.bsod_service import start_bsod, stop_bsod

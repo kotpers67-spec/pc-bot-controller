@@ -664,6 +664,136 @@ class VPNService:
             "country": ip_info.get("country", "Unknown"),
             "amnezia_running": procs["any_running"],
         }
+    def _tcp_ping_ms(self, host: str, port: int, timeout: float = 1.2) -> Optional[int]:
+        if not host or not port:
+            return None
+        t0 = time.monotonic()
+        try:
+            with socket.create_connection((host, int(port)), timeout=timeout):
+                return max(1, int((time.monotonic() - t0) * 1000))
+        except Exception:
+            return None
+    def scan_vpn_servers_sync(self, check_ping: bool = True) -> Dict[str, Any]:
+        from pathlib import Path
+        import json as _json
+        import urllib.parse as _up
+        amnezia_exe = None
+        for cand in [
+            self.exe_path,
+            r"C:\Program Files\AmneziaVPN\AmneziaVPN.exe",
+            os.path.expandvars(r"%LOCALAPPDATA%\Programs\AmneziaVPN\AmneziaVPN.exe"),
+        ]:
+            if cand and os.path.isfile(cand):
+                amnezia_exe = cand
+                break
+        happ_exe = None
+        for cand in [
+            r"C:\Program Files\FlyFrogLLC\Happ\Happ.exe",
+            os.path.expandvars(r"%LOCALAPPDATA%\Programs\Happ\Happ.exe"),
+            os.path.expandvars(r"%LOCALAPPDATA%\FlyFrogLLC\Happ\Happ.exe"),
+        ]:
+            if cand and os.path.isfile(cand):
+                happ_exe = cand
+                break
+        amnezia_servers: List[Dict[str, Any]] = []
+        happ_servers: List[Dict[str, Any]] = []
+        amz_roots = [
+            Path(os.path.expandvars(r"%APPDATA%\AmneziaVPN.ORG\AmneziaVPN")),
+            Path(os.path.expandvars(r"%APPDATA%\AmneziaVPN")),
+            Path(os.path.expandvars(r"%LOCALAPPDATA%\AmneziaVPN")),
+        ]
+        seen_amz = set()
+        for root in amz_roots:
+            if not root.is_dir():
+                continue
+            for jf in root.rglob("*.json"):
+                try:
+                    data = _json.loads(jf.read_text(encoding="utf-8", errors="ignore"))
+                    items = data if isinstance(data, list) else (data.get("servers") if isinstance(data, dict) else [])
+                    if not isinstance(items, list):
+                        continue
+                    for idx, srv in enumerate(items):
+                        if not isinstance(srv, dict):
+                            continue
+                        host = str(srv.get("hostName") or srv.get("host") or srv.get("ip") or "").strip()
+                        port = int(srv.get("port") or 51820) if str(srv.get("port") or "").isdigit() else 51820
+                        name = str(srv.get("description") or srv.get("name") or host or f"Amnezia #{idx+1}").strip()
+                        key = f"{name}|{host}|{port}"
+                        if key in seen_amz or (not host and not name):
+                            continue
+                        seen_amz.add(key)
+                        lat = self._tcp_ping_ms(host, port) if (check_ping and host) else None
+                        amnezia_servers.append({
+                            "id": f"amz_{len(amnezia_servers)}",
+                            "name": name,
+                            "host": host or "local",
+                            "port": port,
+                            "latency_ms": lat,
+                            "reachable": lat is not None if host else True,
+                        })
+                except Exception:
+                    pass
+        if not amnezia_servers:
+            amnezia_servers.append({
+                "id": "amz_default",
+                "name": "Amnezia (Сервер 1)",
+                "host": "профиль по умолчанию",
+                "port": 0,
+                "latency_ms": None,
+                "reachable": bool(amnezia_exe),
+            })
+        happ_roots = [
+            Path(os.path.expandvars(r"%APPDATA%\Happ")),
+            Path(os.path.expandvars(r"%LOCALAPPDATA%\Happ")),
+            Path(os.path.expandvars(r"%APPDATA%\FlyFrogLLC\Happ")),
+            Path(os.path.expandvars(r"%LOCALAPPDATA%\FlyFrogLLC\Happ")),
+        ]
+        seen_happ = set()
+        for root in happ_roots:
+            if not root.is_dir():
+                continue
+            for fp in list(root.rglob("*.json")) + list(root.rglob("*.txt")):
+                try:
+                    txt = fp.read_text(encoding="utf-8", errors="ignore")
+                    for m in re.finditer(r"(?:vless|vmess|trojan|ss)://[^\s\"'<>]+", txt):
+                        uri = m.group(0)
+                        parsed = _up.urlparse(uri)
+                        host = parsed.hostname or ""
+                        port = parsed.port or 443
+                        name = _up.unquote(parsed.fragment or "") or host or "Happ Server"
+                        key = f"{name}|{host}|{port}"
+                        if not host or key in seen_happ:
+                            continue
+                        seen_happ.add(key)
+                        lat = self._tcp_ping_ms(host, port) if check_ping else None
+                        happ_servers.append({
+                            "id": f"happ_{len(happ_servers)}",
+                            "name": name,
+                            "host": host,
+                            "port": port,
+                            "latency_ms": lat,
+                            "reachable": lat is not None,
+                        })
+                except Exception:
+                    pass
+        if not happ_servers:
+            happ_servers.append({
+                "id": "happ_default",
+                "name": "Happ (антигравити / Xray)",
+                "host": "профиль по умолчанию",
+                "port": 0,
+                "latency_ms": None,
+                "reachable": bool(happ_exe),
+            })
+        return {
+            "success": True,
+            "amnezia_installed": bool(amnezia_exe),
+            "happ_installed": bool(happ_exe),
+            "amnezia": amnezia_servers[:20],
+            "happ": happ_servers[:20],
+        }
+    async def scan_vpn_servers_async(self, check_ping: bool = True) -> Dict[str, Any]:
+        return await asyncio.to_thread(self.scan_vpn_servers_sync, check_ping)
     async def get_vpn_info_async(self) -> Dict[str, Any]:
         is_connected, iface_name = self.detect_vpn_interface()
         procs = self.check_amnezia_processes()
@@ -678,6 +808,136 @@ class VPNService:
             "country": ip_info.get("country", "Unknown"),
             "amnezia_running": procs["any_running"],
         }
+    def _tcp_ping_ms(self, host: str, port: int, timeout: float = 1.2) -> Optional[int]:
+        if not host or not port:
+            return None
+        t0 = time.monotonic()
+        try:
+            with socket.create_connection((host, int(port)), timeout=timeout):
+                return max(1, int((time.monotonic() - t0) * 1000))
+        except Exception:
+            return None
+    def scan_vpn_servers_sync(self, check_ping: bool = True) -> Dict[str, Any]:
+        from pathlib import Path
+        import json as _json
+        import urllib.parse as _up
+        amnezia_exe = None
+        for cand in [
+            self.exe_path,
+            r"C:\Program Files\AmneziaVPN\AmneziaVPN.exe",
+            os.path.expandvars(r"%LOCALAPPDATA%\Programs\AmneziaVPN\AmneziaVPN.exe"),
+        ]:
+            if cand and os.path.isfile(cand):
+                amnezia_exe = cand
+                break
+        happ_exe = None
+        for cand in [
+            r"C:\Program Files\FlyFrogLLC\Happ\Happ.exe",
+            os.path.expandvars(r"%LOCALAPPDATA%\Programs\Happ\Happ.exe"),
+            os.path.expandvars(r"%LOCALAPPDATA%\FlyFrogLLC\Happ\Happ.exe"),
+        ]:
+            if cand and os.path.isfile(cand):
+                happ_exe = cand
+                break
+        amnezia_servers: List[Dict[str, Any]] = []
+        happ_servers: List[Dict[str, Any]] = []
+        amz_roots = [
+            Path(os.path.expandvars(r"%APPDATA%\AmneziaVPN.ORG\AmneziaVPN")),
+            Path(os.path.expandvars(r"%APPDATA%\AmneziaVPN")),
+            Path(os.path.expandvars(r"%LOCALAPPDATA%\AmneziaVPN")),
+        ]
+        seen_amz = set()
+        for root in amz_roots:
+            if not root.is_dir():
+                continue
+            for jf in root.rglob("*.json"):
+                try:
+                    data = _json.loads(jf.read_text(encoding="utf-8", errors="ignore"))
+                    items = data if isinstance(data, list) else (data.get("servers") if isinstance(data, dict) else [])
+                    if not isinstance(items, list):
+                        continue
+                    for idx, srv in enumerate(items):
+                        if not isinstance(srv, dict):
+                            continue
+                        host = str(srv.get("hostName") or srv.get("host") or srv.get("ip") or "").strip()
+                        port = int(srv.get("port") or 51820) if str(srv.get("port") or "").isdigit() else 51820
+                        name = str(srv.get("description") or srv.get("name") or host or f"Amnezia #{idx+1}").strip()
+                        key = f"{name}|{host}|{port}"
+                        if key in seen_amz or (not host and not name):
+                            continue
+                        seen_amz.add(key)
+                        lat = self._tcp_ping_ms(host, port) if (check_ping and host) else None
+                        amnezia_servers.append({
+                            "id": f"amz_{len(amnezia_servers)}",
+                            "name": name,
+                            "host": host or "local",
+                            "port": port,
+                            "latency_ms": lat,
+                            "reachable": lat is not None if host else True,
+                        })
+                except Exception:
+                    pass
+        if not amnezia_servers:
+            amnezia_servers.append({
+                "id": "amz_default",
+                "name": "Amnezia (Сервер 1)",
+                "host": "профиль по умолчанию",
+                "port": 0,
+                "latency_ms": None,
+                "reachable": bool(amnezia_exe),
+            })
+        happ_roots = [
+            Path(os.path.expandvars(r"%APPDATA%\Happ")),
+            Path(os.path.expandvars(r"%LOCALAPPDATA%\Happ")),
+            Path(os.path.expandvars(r"%APPDATA%\FlyFrogLLC\Happ")),
+            Path(os.path.expandvars(r"%LOCALAPPDATA%\FlyFrogLLC\Happ")),
+        ]
+        seen_happ = set()
+        for root in happ_roots:
+            if not root.is_dir():
+                continue
+            for fp in list(root.rglob("*.json")) + list(root.rglob("*.txt")):
+                try:
+                    txt = fp.read_text(encoding="utf-8", errors="ignore")
+                    for m in re.finditer(r"(?:vless|vmess|trojan|ss)://[^\s\"'<>]+", txt):
+                        uri = m.group(0)
+                        parsed = _up.urlparse(uri)
+                        host = parsed.hostname or ""
+                        port = parsed.port or 443
+                        name = _up.unquote(parsed.fragment or "") or host or "Happ Server"
+                        key = f"{name}|{host}|{port}"
+                        if not host or key in seen_happ:
+                            continue
+                        seen_happ.add(key)
+                        lat = self._tcp_ping_ms(host, port) if check_ping else None
+                        happ_servers.append({
+                            "id": f"happ_{len(happ_servers)}",
+                            "name": name,
+                            "host": host,
+                            "port": port,
+                            "latency_ms": lat,
+                            "reachable": lat is not None,
+                        })
+                except Exception:
+                    pass
+        if not happ_servers:
+            happ_servers.append({
+                "id": "happ_default",
+                "name": "Happ (антигравити / Xray)",
+                "host": "профиль по умолчанию",
+                "port": 0,
+                "latency_ms": None,
+                "reachable": bool(happ_exe),
+            })
+        return {
+            "success": True,
+            "amnezia_installed": bool(amnezia_exe),
+            "happ_installed": bool(happ_exe),
+            "amnezia": amnezia_servers[:20],
+            "happ": happ_servers[:20],
+        }
+    async def scan_vpn_servers_async(self, check_ping: bool = True) -> Dict[str, Any]:
+        return await asyncio.to_thread(self.scan_vpn_servers_sync, check_ping)
 vpn_service = VPNService()
 def is_amnezia_running() -> bool:
     return vpn_service.check_amnezia_processes()["any_running"]
@@ -719,3 +979,5 @@ def disconnect_happ_sync() -> bool:
     return vpn_service.disconnect_happ_sync()
 def disconnect_amnezia_sync() -> bool:
     return vpn_service.disconnect_amnezia_sync()
+async def scan_vpn_servers_async(check_ping: bool = True) -> Dict[str, Any]:
+    return await vpn_service.scan_vpn_servers_async(check_ping=check_ping)
