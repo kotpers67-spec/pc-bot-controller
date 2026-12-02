@@ -1084,7 +1084,13 @@
       try {
         const res = await apiPost('/api/ble/scan', { timeout: 5, via });
         renderBleDevices(res.devices || []);
-        showToast(`Найдено Bluetooth-устройств: ${res.count || 0}`);
+        if (res.hint) {
+          const list = $('#ble-devices-list');
+          if (list) list.innerHTML = `<p class="card-desc" style="color:var(--accent-warm);">${escapeHtml(res.hint)}</p>`;
+          showToast(res.hint, 'error');
+        } else {
+          showToast(`Найдено Bluetooth-устройств: ${res.count || 0}`);
+        }
       } catch (err) {
         showToast(`Ошибка сканирования Bluetooth: ${err.message}`, 'error');
       } finally {

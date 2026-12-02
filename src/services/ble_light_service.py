@@ -37,6 +37,7 @@ KNOWN_CHAR_UUIDS = {
     "00010203-0405-0607-0809-0a0b0c0d2b11": "govee",
 }
 PROTOCOL_LABELS = {
+    "magic_lantern": "Magic Lantern / LED LAMP (FFF0/FFF3)",
     "elk_bledom": "ELK-BLEDOM / MELK / DuoCo",
     "bj_led": "BJ_LED (китайская лента)",
     "triones": "Triones / HappyLighting",
@@ -92,6 +93,10 @@ def _guess_protocol(name: str, service_uuids: List[str]) -> Tuple[str, bool]:
     is_likely = any(h in low for h in LED_NAME_HINTS)
     return ("elk_bledom" if is_likely else "auto"), is_likely
 def _build_power_packet(protocol: str, on: bool) -> bytes:
+    if protocol == "magic_lantern":
+        if on:
+            return bytes([0x7E, 0x04, 0x04, 0xF0, 0x00, 0x01, 0xFF, 0x00, 0xEF])
+        return bytes([0x7E, 0x04, 0x04, 0x00, 0x00, 0x00, 0xFF, 0x00, 0xEF])
     if protocol == "bj_led":
         return bytes([0x69, 0x96, 0x02, 0x01, 0x01 if on else 0x00])
     if protocol == "triones":
@@ -114,6 +119,8 @@ def _build_color_packet(protocol: str, r: int, g: int, b: int) -> bytes:
     r = max(0, min(255, int(r)))
     g = max(0, min(255, int(g)))
     b = max(0, min(255, int(b)))
+    if protocol == "magic_lantern":
+        return bytes([0x7E, 0x07, 0x05, 0x03, r, g, b, 0x10, 0xEF])
     if protocol == "bj_led":
         return bytes([0x69, 0x96, 0x05, 0x02, r, g, b, 0xFF])
     if protocol == "triones":
@@ -251,7 +258,15 @@ async def scan_ble_lights(timeout: float = 5.0, via: str = "pc") -> Dict[str, An
         })
     items.sort(key=lambda x: (not x["is_likely_led"], -(x["rssi"] or -99)))
     _last_scan_results = items
-    return {"success": True, "devices": items, "count": len(items)}
+    hint = None
+    if len(items) == 0:
+        try:
+            from src.services.light_service import is_pc_sync_port_open
+            if is_pc_sync_port_open():
+                hint = "Устройства не найдены, так как ESP32 (COM3) сейчас удерживает BLE-подключение к ленте. Отключите ESP32 от USB, чтобы лента стала видна Bluetooth ПК и телефону."
+        except Exception:
+            pass
+    return {"success": True, "devices": items, "count": len(items), "hint": hint}
 async def probe_and_select(address: str, protocol_override: Optional[str] = None) -> Dict[str, Any]:
     try:
         from bleak import BleakClient
