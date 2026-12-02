@@ -1536,11 +1536,55 @@
       $$('.custom-select.is-open').forEach((w) => w.classList.remove('is-open'));
     });
   }
+  function initSwaPersonalization() {
+    const KEY = 'swa_ui_prefs';
+    let prefs = { themeMode: 'system', accent: '#10b981', glass: false, ambient: true, blur: 12, navPos: 'top', motion: 'full' };
+    try {
+      const saved = JSON.parse(localStorage.getItem(KEY) || 'null');
+      if (saved && typeof saved === 'object') prefs = { ...prefs, ...saved };
+    } catch {}
+    const savePrefs = () => {
+      try { localStorage.setItem(KEY, JSON.stringify(prefs)); } catch {}
+    };
+    const applyAll = () => {
+      const root = document.documentElement;
+      const effTheme = prefs.themeMode === 'system' ? getSystemTheme() : prefs.themeMode;
+      applyTheme(effTheme, prefs.themeMode !== 'system');
+      if (prefs.themeMode === 'system') localStorage.removeItem(STORAGE_THEME_KEY);
+      root.style.setProperty('--accent', prefs.accent || '#10b981');
+      root.classList.toggle('swa-glass', Boolean(prefs.glass));
+      root.classList.toggle('swa-no-ambient', !prefs.ambient);
+      root.style.setProperty('--lg-blur', `${prefs.blur ?? 12}px`);
+      root.setAttribute('data-motion', prefs.motion || 'full');
+      document.body.classList.remove('nav-pos-top', 'nav-pos-left', 'nav-pos-right', 'nav-pos-bottom');
+      document.body.classList.add(`nav-pos-${prefs.navPos || 'top'}`);
+      setTimeout(syncNavPill, 40);
+      if ($('#swa-theme-mode')) { $('#swa-theme-mode').value = prefs.themeMode; refreshCustomSelect($('#swa-theme-mode')); }
+      if ($('#swa-nav-pos')) { $('#swa-nav-pos').value = prefs.navPos; refreshCustomSelect($('#swa-nav-pos')); }
+      if ($('#swa-motion-mode')) { $('#swa-motion-mode').value = prefs.motion; refreshCustomSelect($('#swa-motion-mode')); }
+      if ($('#swa-accent-custom')) $('#swa-accent-custom').value = prefs.accent || '#10b981';
+      if ($('#swa-blur-range')) $('#swa-blur-range').value = String(prefs.blur ?? 12);
+      if ($('#swa-blur-val')) $('#swa-blur-val').textContent = `${prefs.blur ?? 12}px`;
+      setSwitchState($('#switch-swa-glass'), Boolean(prefs.glass));
+      setSwitchState($('#switch-swa-ambient'), Boolean(prefs.ambient));
+      $$('.swatch-btn').forEach((b) => b.classList.toggle('is-active', b.dataset.accent === prefs.accent));
+    };
+    $('#swa-theme-mode')?.addEventListener('change', (e) => { prefs.themeMode = e.target.value; savePrefs(); applyAll(); });
+    $('#swa-nav-pos')?.addEventListener('change', (e) => { prefs.navPos = e.target.value; savePrefs(); applyAll(); });
+    $('#swa-motion-mode')?.addEventListener('change', (e) => { prefs.motion = e.target.value; savePrefs(); applyAll(); });
+    $('#swa-accent-custom')?.addEventListener('input', (e) => { prefs.accent = e.target.value; savePrefs(); applyAll(); });
+    $$('.swatch-btn').forEach((b) => b.addEventListener('click', () => { prefs.accent = b.dataset.accent; savePrefs(); applyAll(); }));
+    $('#switch-swa-glass')?.addEventListener('click', () => { prefs.glass = !prefs.glass; savePrefs(); applyAll(); });
+    $('#switch-swa-ambient')?.addEventListener('click', () => { prefs.ambient = !prefs.ambient; savePrefs(); applyAll(); });
+    $('#swa-blur-range')?.addEventListener('input', (e) => { prefs.blur = Number(e.target.value); savePrefs(); applyAll(); });
+    applyAll();
+  }
   function init() {
     initTheme();
     initTabs();
     initWindowControls();
     initCustomSelects();
+    initSwaPersonalization();
     initCursorSpotlight();
     initMagneticCtas();
     initScrollReveals();

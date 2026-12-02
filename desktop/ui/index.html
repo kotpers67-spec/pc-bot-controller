@@ -751,6 +751,63 @@
       <div class="bento-grid">
         <article class="bento-card col-12" data-reveal style="--i: 0">
           <div class="card-head">
+            <h3 class="card-title">Персонализация и внешний вид</h3>
+            <span class="pill-mini mono">SWA Windows UI</span>
+          </div>
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px;">
+            <div class="recessed-box" style="display:flex;flex-direction:column;gap:10px;">
+              <div class="recessed-label">Тема и акцентный цвет</div>
+              <select id="swa-theme-mode" class="field-input" style="width:100%;" title="Режим темы: как в Windows, тёмная или светлая">
+                <option value="system">Как в системе (Windows)</option>
+                <option value="dark">Тёмная (Calibrated Dark)</option>
+                <option value="light">Светлая (Calibrated Light)</option>
+              </select>
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:2px;">
+                <button type="button" class="swatch-btn" data-accent="#10b981" style="background:#10b981;" title="Изумрудный акцент"></button>
+                <button type="button" class="swatch-btn" data-accent="#3b82f6" style="background:#3b82f6;" title="Небесно-синий акцент"></button>
+                <button type="button" class="swatch-btn" data-accent="#8b5cf6" style="background:#8b5cf6;" title="Фиолетовый акцент (в цвет иконки)"></button>
+                <button type="button" class="swatch-btn" data-accent="#f59e0b" style="background:#f59e0b;" title="Янтарный акцент"></button>
+                <button type="button" class="swatch-btn" data-accent="#ef4444" style="background:#ef4444;" title="Рубиновый акцент"></button>
+                <input type="color" id="swa-accent-custom" class="color-well" value="#10b981" style="width:32px;height:32px;min-width:32px;" title="Свой акцентный цвет">
+              </div>
+            </div>
+            <div class="recessed-box" style="display:flex;flex-direction:column;gap:10px;">
+              <div class="recessed-label">Материалы, стекло и анимации</div>
+              <div class="switch-row compact" style="padding:4px 0;">
+                <span class="switch-desc">Жидкое стекло (полупрозрачность)</span>
+                <button type="button" role="switch" aria-checked="false" class="tactile-switch" id="switch-swa-glass" aria-label="Жидкое стекло">
+                  <span class="switch-track"><span class="switch-led"></span><span class="switch-thumb"></span></span>
+                </button>
+              </div>
+              <div class="switch-row compact" style="padding:4px 0;">
+                <span class="switch-desc">Фоновое свечение (Ambient)</span>
+                <button type="button" role="switch" aria-checked="true" class="tactile-switch" id="switch-swa-ambient" aria-label="Фоновое свечение">
+                  <span class="switch-track"><span class="switch-led"></span><span class="switch-thumb"></span></span>
+                </button>
+              </div>
+              <label class="card-desc" style="display:flex;flex-direction:column;gap:4px;">
+                <span>Размытие стекла: <b id="swa-blur-val" class="mono">12px</b></span>
+                <input type="range" id="swa-blur-range" min="0" max="24" value="12">
+              </label>
+            </div>
+            <div class="recessed-box" style="display:flex;flex-direction:column;gap:10px;">
+              <div class="recessed-label">Панель навигации и движение</div>
+              <select id="swa-nav-pos" class="field-input" style="width:100%;" title="Расположение меню вкладок в окне">
+                <option value="top">Сверху (шапка)</option>
+                <option value="left">Слева (боковая панель)</option>
+                <option value="right">Справа (боковая панель)</option>
+                <option value="bottom">Снизу (док-панель)</option>
+              </select>
+              <select id="swa-motion-mode" class="field-input" style="width:100%;" title="Плотность анимаций интерфейса">
+                <option value="full">Анимации: Полные (60fps)</option>
+                <option value="minimal">Анимации: Минимальные</option>
+                <option value="off">Анимации: Отключены</option>
+              </select>
+            </div>
+          </div>
+        </article>
+        <article class="bento-card col-12" data-reveal style="--i: 0">
+          <div class="card-head">
             <h3 class="card-title">Помощник: Токен Telegram и обход блокировок</h3>
             <button type="button" class="keycap-btn primary-cta" id="btn-auto-bypass" title="Автоматически скачает ByeDPI (ciadpi.exe), запустит прокси и подберёт рабочий канал для Telegram">Авто-настройка обхода Telegram</button>
           </div>
@@ -771,7 +828,7 @@
           <div class="divider-line" style="margin: 14px 0;"></div>
           <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
             <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; flex:1 1 420px;">
-              <span class="pill-mini mono" id="updater-version-pill">Версия: v1.2.4</span>
+              <span class="pill-mini mono" id="updater-version-pill">Версия: v1.2.5</span>
               <span class="pill-mini mono" id="updater-repo-label" title="Официальный репозиторий обновлений (изменение отключено)">GitHub: kotpers67-spec/pc-bot-controller</span>
               <button type="button" class="keycap-btn" id="btn-check-update" title="Загрузить список релизов и проверить обновления в GitHub">Проверить / Список версий</button>
               <select id="updater-version-select" class="recessed-select mono" style="min-width:170px;" hidden title="Выберите любую версию (новую для обновления или старую для отката)"></select>

@@ -13,7 +13,7 @@ import urllib.error
 import urllib.request
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 _STATE_FILE = _PROJECT_ROOT / "data" / "bot_state.json"
-APP_VERSION = "1.2.4"
+APP_VERSION = "1.2.5"
 FIXED_GITHUB_REPO = "kotpers67-spec/pc-bot-controller"
 def get_current_version() -> str:
     pyproject = _PROJECT_ROOT / "pyproject.toml"
