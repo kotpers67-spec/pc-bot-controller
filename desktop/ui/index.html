@@ -1,0 +1,843 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PC Bot Controller</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Neucha&family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <svg class="grain-overlay" aria-hidden="true" width="100%" height="100%">
+    <filter id="tactile-grain">
+      <feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="3" stitchTiles="stitch" />
+    </filter>
+    <rect width="100%" height="100%" filter="url(#tactile-grain)" />
+  </svg>
+  <div class="ambient-glow" aria-hidden="true"></div>
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="brand-cluster">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="3" width="20" height="14" rx="3" />
+            <path d="M8 21h8" />
+            <path d="M12 17v4" />
+            <circle cx="12" cy="10" r="2.2" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-title">PC Bot</span>
+          <span class="brand-sub mono">CONTROLLER</span>
+        </div>
+      </div>
+      <nav class="tab-nav" aria-label="Разделы управления">
+        <div class="tablist" role="tablist" id="main-tablist">
+          <div class="nav-pill" id="nav-pill" aria-hidden="true"></div>
+          <button type="button" role="tab" class="tab-btn is-active" id="tab-btn-dashboard" aria-selected="true" aria-controls="panel-dashboard" data-tab="dashboard">
+            Пульт
+          </button>
+          <button type="button" role="tab" class="tab-btn" id="tab-btn-accounts" aria-selected="false" aria-controls="panel-accounts" data-tab="accounts">
+            Аккаунты
+          </button>
+          <button type="button" role="tab" class="tab-btn" id="tab-btn-light" aria-selected="false" aria-controls="panel-light" data-tab="light">
+            Подсветка
+          </button>
+          <button type="button" role="tab" class="tab-btn" id="tab-btn-system" aria-selected="false" aria-controls="panel-system" data-tab="system">
+            ПК и VPN
+          </button>
+          <button type="button" role="tab" class="tab-btn" id="tab-btn-pranks" aria-selected="false" aria-controls="panel-pranks" data-tab="pranks">
+            Пранки
+          </button>
+          <button type="button" role="tab" class="tab-btn" id="tab-btn-settings" aria-selected="false" aria-controls="panel-settings" data-tab="settings">
+            Настройки
+          </button>
+        </div>
+      </nav>
+      <div class="header-actions">
+        <div class="status-pill" id="conn-pill" aria-live="polite" title="Статус подключения к локальному API">
+          <span class="status-dot-wrap" aria-hidden="true">
+            <span class="status-dot-ping"></span>
+            <span class="status-dot-core"></span>
+          </span>
+          <span class="status-pill-text mono" id="conn-pill-text">Подключение...</span>
+        </div>
+        <button type="button" class="keycap-btn icon-only" id="theme-toggle" aria-label="Переключить тему оформления" title="Переключить тему">
+          <svg class="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+          </svg>
+          <svg class="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+          </svg>
+        </button>
+        <div class="win-controls" id="win-controls" aria-label="Управление окном">
+          <button type="button" class="keycap-btn icon-only win-btn" id="win-min" aria-label="Свернуть окно" title="Свернуть">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 12h14"/></svg>
+          </button>
+          <button type="button" class="keycap-btn icon-only win-btn" id="win-max" aria-label="На весь экран" title="Развернуть / Восстановить">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+          </button>
+          <button type="button" class="keycap-btn icon-only win-btn win-btn-close" id="win-close" aria-label="Закрыть окно" title="Закрыть">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+  <main class="main-shell">
+    <div class="toast-region" id="toast-region" aria-live="polite" aria-atomic="true"></div>
+    <section role="tabpanel" id="panel-dashboard" aria-labelledby="tab-btn-dashboard" class="tab-panel is-active">
+      <div class="bento-grid">
+        <article class="bento-card col-7 hero-card" data-reveal style="--i: 0">
+          <div class="hero-top">
+            <div class="status-pill hero-status-pill" id="hero-bot-pill" aria-live="polite">
+              <span class="status-dot-wrap" aria-hidden="true">
+                <span class="status-dot-ping"></span>
+                <span class="status-dot-core"></span>
+              </span>
+              <span class="status-pill-text" id="hero-bot-status">Проверка состояния...</span>
+            </div>
+            <div class="hand-note-wrap">
+              <span class="hand-note">локальный пульт, 0 мс задержки</span>
+              <svg class="hand-arrow" width="64" height="24" viewBox="0 0 64 24" fill="none" aria-hidden="true">
+                <path d="M4 18 C 20 6, 40 6, 56 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+                <path d="M51 9 L 57 14.5 L 50 17" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </div>
+          </div>
+          <h1 class="hero-title">
+            <span class="line-mask"><span class="line-inner">Управление ПК</span></span>
+            <span class="line-mask"><span class="line-inner">и процессами</span></span>
+          </h1>
+          <p class="hero-desc">
+            Мониторинг ресурсов, переключение аккаунтов Antigravity, управление подсветкой ESP32, VPN-профилями и системным питанием с одного экрана.
+          </p>
+          <div class="hero-cta-row">
+            <button type="button" class="keycap-btn primary-cta magnetic-cta" id="btn-refresh-all">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+                <path d="M21 3v5h-5" />
+              </svg>
+              <span>Обновить данные</span>
+            </button>
+            <button type="button" class="keycap-btn secondary-cta" id="btn-goto-logs">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <path d="M14 2v6h6M16 13H8M16 17H8M10 9H8" />
+              </svg>
+              <span>Открыть журнал</span>
+            </button>
+            <button type="button" class="keycap-btn danger-cta" id="btn-panic-main">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
+                <path d="M12 9v4M12 17h.01" />
+              </svg>
+              <span>СБРОСИТЬ ВСЁ</span>
+            </button>
+          </div>
+        </article>
+        <article class="bento-card col-5 telemetry-card" data-reveal style="--i: 1">
+          <div class="card-head">
+            <h2 class="card-title">Ресурсы ПК</h2>
+            <span class="mono badge-recessed" id="telemetry-updated">—</span>
+          </div>
+          <div class="metric-stack">
+            <div class="metric-row">
+              <div class="metric-meta">
+                <span class="metric-label">Процессор (CPU)</span>
+                <span class="metric-value mono" data-countup id="val-cpu">0%</span>
+              </div>
+              <div class="meter-track"><div class="meter-fill" id="bar-cpu" style="transform: scaleX(0)"></div></div>
+            </div>
+            <div class="metric-row">
+              <div class="metric-meta">
+                <span class="metric-label">Память (RAM)</span>
+                <span class="metric-value mono" id="val-ram">0% · — / — ГБ</span>
+              </div>
+              <div class="meter-track"><div class="meter-fill accent-info" id="bar-ram" style="transform: scaleX(0)"></div></div>
+            </div>
+            <div class="metric-row">
+              <div class="metric-meta">
+                <span class="metric-label">Диск</span>
+                <span class="metric-value mono" id="val-disk">0% · — ГБ свободно</span>
+              </div>
+              <div class="meter-track"><div class="meter-fill accent-warm" id="bar-disk" style="transform: scaleX(0)"></div></div>
+            </div>
+          </div>
+        </article>
+        <article class="bento-card col-4" data-reveal style="--i: 2">
+          <div class="card-head">
+            <h2 class="card-title">Antigravity IDE</h2>
+            <span class="pill-mini mono" id="ag-state-pill">Ожидание</span>
+          </div>
+          <div class="info-list">
+            <div class="info-item">
+              <span class="info-k">PID / Порт</span>
+              <span class="info-v mono" id="ag-pid-port">—</span>
+            </div>
+            <div class="info-item">
+              <span class="info-k">Аккаунт</span>
+              <span class="info-v mono truncate" id="ag-active-email">—</span>
+            </div>
+          </div>
+          <div class="btn-group-3">
+            <button type="button" class="keycap-btn" data-api-post="/api/antigravity/launch">Запуск</button>
+            <button type="button" class="keycap-btn" data-api-post="/api/antigravity/stop">Стоп</button>
+            <button type="button" class="keycap-btn" data-api-post="/api/antigravity/restart">Рестарт</button>
+          </div>
+        </article>
+        <article class="bento-card col-4" data-reveal style="--i: 3">
+          <div class="card-head">
+            <h2 class="card-title">OpenCode</h2>
+            <span class="pill-mini mono" id="oc-state-pill">Ожидание</span>
+          </div>
+          <div class="info-list">
+            <div class="info-item">
+              <span class="info-k">PID</span>
+              <span class="info-v mono" id="oc-pid">—</span>
+            </div>
+            <div class="info-item">
+              <span class="info-k">Авто-ротация</span>
+              <span class="info-v mono" id="ag-autorot-text">—</span>
+            </div>
+          </div>
+          <div class="btn-group-3">
+            <button type="button" class="keycap-btn" data-api-post="/api/opencode/launch">Запуск</button>
+            <button type="button" class="keycap-btn" data-api-post="/api/opencode/stop">Стоп</button>
+            <button type="button" class="keycap-btn" data-api-post="/api/opencode/restart">Рестарт</button>
+          </div>
+        </article>
+        <article class="bento-card col-4" data-reveal style="--i: 4">
+          <div class="card-head">
+            <h2 class="card-title">Подсистемы</h2>
+            <span class="pill-mini mono" id="bot-uptime-pill">PID —</span>
+          </div>
+          <div class="info-list">
+            <div class="info-item">
+              <span class="info-k">Подсветка ESP32</span>
+              <span class="info-v mono" id="dash-light-status">—</span>
+            </div>
+            <div class="info-item">
+              <span class="info-k">VPN-туннель</span>
+              <span class="info-v mono" id="dash-vpn-status">—</span>
+            </div>
+          </div>
+          <div class="btn-group-3">
+            <button type="button" class="keycap-btn" id="btn-dash-screenshot">Снимок экрана</button>
+            <button type="button" class="keycap-btn" id="btn-dash-lights-off">Выкл. подсветку</button>
+            <button type="button" class="keycap-btn" data-api-post="/api/bot/restart" data-confirm="Перезапустить процесс бота?">Рестарт бота</button>
+          </div>
+        </article>
+      </div>
+    </section>
+    <section role="tabpanel" id="panel-accounts" aria-labelledby="tab-btn-accounts" class="tab-panel" hidden>
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Аккаунты и квоты</h2>
+          <p class="section-sub">Мгновенное переключение профилей Antigravity и контроль лимитов моделей.</p>
+        </div>
+        <button type="button" class="keycap-btn" id="btn-refresh-accounts">Обновить список</button>
+      </div>
+      <div class="bento-grid">
+        <article class="bento-card col-5" data-reveal style="--i: 0">
+          <div class="card-head">
+            <h3 class="card-title">Текущий профиль</h3>
+            <span class="pill-mini mono" id="acc-count-pill">0 профилей</span>
+          </div>
+          <div class="recessed-box">
+            <div class="recessed-label">Активный email</div>
+            <div class="recessed-value mono" id="acc-active-email">Не определён</div>
+          </div>
+          <div class="switch-row">
+            <div class="switch-copy">
+              <span class="switch-title">Авто-ротация аккаунтов</span>
+              <span class="switch-desc">Автоматический переход при исчерпании квоты</span>
+            </div>
+            <button type="button" role="switch" aria-checked="false" class="tactile-switch" id="switch-autorot" aria-label="Авто-ротация аккаунтов">
+              <span class="switch-track">
+                <span class="switch-led" aria-hidden="true"></span>
+                <span class="switch-thumb" aria-hidden="true"></span>
+              </span>
+            </button>
+          </div>
+          <div class="btn-group-2">
+            <button type="button" class="keycap-btn primary-cta" id="btn-capture-account">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+                <polyline points="17 21 17 13 7 13 7 21" />
+                <polyline points="7 3 7 8 15 8" />
+              </svg>
+              <span>Захватить текущий</span>
+            </button>
+            <button type="button" class="keycap-btn" id="btn-refresh-quotas">Обновить квоты</button>
+          </div>
+        </article>
+        <article class="bento-card col-7" data-reveal style="--i: 1">
+          <div class="card-head">
+            <h3 class="card-title">Сохранённые аккаунты</h3>
+            <span class="hand-note">1 клик — и профиль активен</span>
+          </div>
+          <div class="account-list" id="account-list">
+            <div class="empty-state">Загрузка списка аккаунтов...</div>
+          </div>
+        </article>
+        <article class="bento-card col-12" data-reveal style="--i: 2">
+          <div class="card-head">
+            <h3 class="card-title">Квоты моделей (5 часов и неделя)</h3>
+            <span class="mono badge-recessed" id="quotas-updated">—</span>
+          </div>
+          <div class="quotas-grid" id="quotas-grid">
+            <div class="empty-state">Загрузка данных о квотах...</div>
+          </div>
+        </article>
+      </div>
+    </section>
+    <section role="tabpanel" id="panel-light" aria-labelledby="tab-btn-light" class="tab-panel" hidden>
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Подсветка и анимации</h2>
+          <p class="section-sub">Управление светодиодной лентой стола через pc_sync и контроллер ESP32-C3.</p>
+        </div>
+        <div class="status-pill" id="light-conn-pill" aria-live="polite">
+          <span class="status-dot-wrap" aria-hidden="true">
+            <span class="status-dot-ping"></span>
+            <span class="status-dot-core"></span>
+          </span>
+          <span class="status-pill-text mono" id="light-conn-text">ESP32: проверка...</span>
+        </div>
+      </div>
+      <div class="bento-grid">
+        <article class="bento-card col-4" data-reveal style="--i: 0">
+          <div class="card-head">
+            <h3 class="card-title">Питание и цвет</h3>
+            <span class="pill-mini mono" id="light-mode-badge">—</span>
+          </div>
+          <div class="switch-row">
+            <div class="switch-copy">
+              <span class="switch-title">Питание ленты</span>
+              <span class="switch-desc">Включение и выключение подсветки</span>
+            </div>
+            <button type="button" role="switch" aria-checked="false" class="tactile-switch" id="switch-light-power" aria-label="Питание ленты">
+              <span class="switch-track">
+                <span class="switch-led" aria-hidden="true"></span>
+                <span class="switch-thumb" aria-hidden="true"></span>
+              </span>
+            </button>
+          </div>
+          <div class="switch-row">
+            <div class="switch-copy">
+              <span class="switch-title">Ambilight</span>
+              <span class="switch-desc">Синхронизация с цветами экрана</span>
+            </div>
+            <button type="button" role="switch" aria-checked="false" class="tactile-switch" id="switch-light-ambilight" aria-label="Режим Ambilight">
+              <span class="switch-track">
+                <span class="switch-led" aria-hidden="true"></span>
+                <span class="switch-thumb" aria-hidden="true"></span>
+              </span>
+            </button>
+          </div>
+          <div class="rgb-picker-box">
+            <label for="rgb-color-input" class="recessed-label">Свой RGB-цвет</label>
+            <div class="rgb-controls">
+              <input type="color" id="rgb-color-input" class="color-well" value="#10b981" aria-label="Выбор произвольного RGB-цвета">
+              <span class="mono rgb-readout" id="rgb-readout">16, 185, 129</span>
+              <button type="button" class="keycap-btn" id="btn-apply-rgb">Задать</button>
+            </div>
+          </div>
+        </article>
+        <article class="bento-card col-8" data-reveal style="--i: 1">
+          <div class="card-head">
+            <h3 class="card-title">Динамические режимы</h3>
+            <span class="hand-note">плавные эффекты ESP32</span>
+          </div>
+          <div class="chip-grid" id="light-modes-grid">
+            <button type="button" class="keycap-btn mode-btn" data-light-mode="LOAD">Нагрузка ПК</button>
+            <button type="button" class="keycap-btn mode-btn" data-light-mode="RAINBOW">Радуга</button>
+            <button type="button" class="keycap-btn mode-btn" data-light-mode="AUDIO">Светомузыка</button>
+            <button type="button" class="keycap-btn mode-btn" data-light-mode="BREATHE">Дыхание</button>
+            <button type="button" class="keycap-btn mode-btn" data-light-mode="FIRE">Камин</button>
+            <button type="button" class="keycap-btn mode-btn" data-light-mode="AMBILIGHT">Ambilight</button>
+          </div>
+          <div class="divider-line"></div>
+          <div class="card-head">
+            <h3 class="card-title">Цветовые пресеты</h3>
+          </div>
+          <div class="chip-grid" id="light-presets-grid">
+            <button type="button" class="keycap-btn preset-btn" data-light-preset="WARM_WHITE">
+              <span class="swatch" style="background: rgb(255, 147, 41)" aria-hidden="true"></span>
+              <span>Тёплый 2200K</span>
+            </button>
+            <button type="button" class="keycap-btn preset-btn" data-light-preset="NEUTRAL_WHITE">
+              <span class="swatch" style="background: rgb(255, 214, 170)" aria-hidden="true"></span>
+              <span>Нейтральный 4000K</span>
+            </button>
+            <button type="button" class="keycap-btn preset-btn" data-light-preset="CYBERPUNK">
+              <span class="swatch" style="background: rgb(180, 0, 255)" aria-hidden="true"></span>
+              <span>Cyberpunk</span>
+            </button>
+            <button type="button" class="keycap-btn preset-btn" data-light-preset="OCEAN">
+              <span class="swatch" style="background: rgb(0, 150, 255)" aria-hidden="true"></span>
+              <span>Океан</span>
+            </button>
+            <button type="button" class="keycap-btn preset-btn" data-light-preset="SUNSET">
+              <span class="swatch" style="background: rgb(255, 75, 10)" aria-hidden="true"></span>
+              <span>Закат</span>
+            </button>
+            <button type="button" class="keycap-btn preset-btn" data-light-preset="EMERALD">
+              <span class="swatch" style="background: rgb(10, 255, 80)" aria-hidden="true"></span>
+              <span>Изумруд</span>
+            </button>
+            <button type="button" class="keycap-btn preset-btn" data-light-preset="CRIMSON">
+              <span class="swatch" style="background: rgb(255, 10, 40)" aria-hidden="true"></span>
+              <span>Рубин</span>
+            </button>
+          </div>
+        </article>
+        <article class="bento-card col-12" data-reveal style="--i: 2">
+          <div class="card-head">
+            <h3 class="card-title">OpenRGB (Подсветка ПК)</h3>
+            <span class="pill-mini mono" id="openrgb-conn-pill" title="Состояние подключения к локальному SDK-серверу OpenRGB">127.0.0.1:6742 · проверка...</span>
+          </div>
+          <div class="recessed-banner" id="openrgb-missing-banner" hidden style="margin-bottom: 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+            <span class="banner-text" id="openrgb-missing-text">OpenRGB не найден. Для управления подсветкой ПК (плата, ОЗУ, видеокарта, кулеры) установите OpenRGB или запустите SDK-сервер.</span>
+            <div class="btn-row" style="gap: 8px;">
+              <button type="button" class="keycap-btn primary-cta" id="btn-openrgb-install" title="Автоматически скачает официальный портативный OpenRGB (Windows x64) и запустит SDK-сервер">Скачать и установить OpenRGB</button>
+              <button type="button" class="keycap-btn" id="btn-openrgb-start" hidden title="Запустит установленный OpenRGB.exe в фоновом режиме SDK-сервера на порту 6742">Запустить SDK OpenRGB</button>
+            </div>
+          </div>
+          <div class="vpn-layout">
+            <div class="switch-row compact" style="flex: 1 1 300px;" title="При переходе ПК в сон, блокировке или выключении монитора OpenRGB автоматически погасит всю подсветку">
+              <div class="switch-copy">
+                <span class="switch-title">Автоотключение всей подсветки ПК (OpenRGB)</span>
+                <span class="switch-desc">Гасить подсветку при сне, блокировке или выключении экрана</span>
+              </div>
+              <button type="button" role="switch" aria-checked="false" class="tactile-switch" id="switch-openrgb-auto-off" aria-label="Автоотключение всей подсветки ПК OpenRGB" title="Включить или выключить автоматическое отключение подсветки ПК">
+                <span class="switch-track">
+                  <span class="switch-led" aria-hidden="true"></span>
+                  <span class="switch-thumb" aria-hidden="true"></span>
+                </span>
+              </button>
+            </div>
+            <div class="rgb-controls" style="flex: 1 1 260px;">
+              <input type="color" id="openrgb-color-input" class="color-well" value="#3b82f6" aria-label="Цвет для устройств OpenRGB" title="Выберите цвет для всех устройств OpenRGB">
+              <span class="mono rgb-readout" id="openrgb-rgb-readout">59, 130, 246</span>
+              <button type="button" class="keycap-btn" id="btn-openrgb-color" title="Применить выбранный цвет ко всей подсветке ПК через OpenRGB">Задать цвет</button>
+            </div>
+            <button type="button" class="keycap-btn danger-cta" id="btn-openrgb-off" title="Полностью выключить всю RGB-подсветку комплектующих через OpenRGB">
+              Выключить всю подсветку ПК (OpenRGB)
+            </button>
+          </div>
+        </article>
+        <article class="bento-card col-12" data-reveal style="--i: 3">
+          <div class="card-head">
+            <h3 class="card-title">Bluetooth LED-ленты (универсальный сканер)</h3>
+            <span class="pill-mini mono" id="ble-conn-pill" title="Текущая подключённая Bluetooth-лента и протокол управления">Не подключена</span>
+          </div>
+          <div class="vpn-layout" style="margin-bottom: 14px;">
+            <div class="btn-row" style="gap: 8px; flex-wrap: wrap;">
+              <button type="button" class="keycap-btn primary-cta" id="btn-ble-scan" title="Просканирует ближайшие Bluetooth LE устройства и определит LED-ленты и лампы">Сканировать Bluetooth</button>
+              <select id="ble-protocol-select" class="field-input" style="width: auto; min-width: 190px;" title="Протокол управления лентой (подбирается автоматически, можно сменить вручную при необходимости)">
+                <option value="elk_bledom">ELK-BLEDOM / MELK</option>
+                <option value="triones">Triones / HappyLighting</option>
+                <option value="magichome">MagicHome / Zengge</option>
+                <option value="govee">Govee / iHoment</option>
+              </select>
+              <button type="button" class="keycap-btn" id="btn-ble-on" title="Включить выбранную Bluetooth-ленту">Вкл BLE</button>
+              <button type="button" class="keycap-btn danger-cta" id="btn-ble-off" title="Выключить выбранную Bluetooth-ленту">Выкл BLE</button>
+            </div>
+            <div class="rgb-controls" style="flex: 1 1 260px;">
+              <input type="color" id="ble-color-input" class="color-well" value="#10b981" aria-label="Цвет Bluetooth-ленты" title="Выберите цвет свечения Bluetooth-ленты">
+              <span class="mono rgb-readout" id="ble-rgb-readout">16, 185, 129</span>
+              <button type="button" class="keycap-btn" id="btn-ble-color" title="Отправить выбранный цвет на подключённую Bluetooth-ленту">Задать цвет BLE</button>
+            </div>
+          </div>
+          <div id="ble-devices-list" class="prank-list" style="gap: 8px;">
+            <p class="card-desc" id="ble-empty-hint">Нажмите «Сканировать Bluetooth», чтобы найти рядом умные LED-ленты и автоматически подобрать протокол.</p>
+          </div>
+        </article>
+      </div>
+    </section>
+    <section role="tabpanel" id="panel-system" aria-labelledby="tab-btn-system" class="tab-panel" hidden>
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">ПК, экран, звук и VPN</h2>
+          <p class="section-sub">Снимок рабочего стола, громкость Windows, питание монитора и сетевые туннели.</p>
+        </div>
+      </div>
+      <div class="bento-grid">
+        <article class="bento-card col-7" data-reveal style="--i: 0">
+          <div class="card-head">
+            <h3 class="card-title">Снимок экрана</h3>
+            <span class="mono badge-recessed" id="screenshot-time">Не загружен</span>
+          </div>
+          <div class="screenshot-frame" id="screenshot-frame">
+            <img id="screenshot-img" alt="Снимок экрана ПК" hidden>
+            <div class="screenshot-placeholder" id="screenshot-placeholder">
+              Нажмите «Обновить снимок», чтобы получить изображение с экрана ПК.
+            </div>
+          </div>
+          <div class="screenshot-toolbar">
+            <button type="button" class="keycap-btn primary-cta" id="btn-refresh-screenshot">Обновить снимок</button>
+            <div class="switch-inline">
+              <span class="switch-title">Автообновление (5 с)</span>
+              <button type="button" role="switch" aria-checked="false" class="tactile-switch" id="switch-auto-screenshot" aria-label="Автообновление снимка экрана">
+                <span class="switch-track">
+                  <span class="switch-led" aria-hidden="true"></span>
+                  <span class="switch-thumb" aria-hidden="true"></span>
+                </span>
+              </button>
+            </div>
+          </div>
+        </article>
+        <article class="bento-card col-5" data-reveal style="--i: 1">
+          <div class="card-head">
+            <h3 class="card-title">Звук и питание</h3>
+            <span class="pill-mini mono" id="audio-state-pill">Звук: —</span>
+          </div>
+          <div class="sub-block">
+            <span class="recessed-label">Громкость Windows</span>
+            <div class="btn-group-3">
+              <button type="button" class="keycap-btn" data-api-post="/api/audio/down">−10%</button>
+              <button type="button" class="keycap-btn" data-api-post="/api/audio/mute">Звук / Mute</button>
+              <button type="button" class="keycap-btn" data-api-post="/api/audio/up">+10%</button>
+            </div>
+          </div>
+          <div class="divider-line"></div>
+          <div class="sub-block">
+            <span class="recessed-label">Экран и сеанс</span>
+            <div class="btn-group-2">
+              <button type="button" class="keycap-btn" data-api-post="/api/power/screen_off">Выкл. экран</button>
+              <button type="button" class="keycap-btn" data-api-post="/api/power/screen_on">Вкл. экран</button>
+              <button type="button" class="keycap-btn" data-api-post="/api/power/lock">Блокировка Win+L</button>
+              <button type="button" class="keycap-btn" data-api-post="/api/power/sleep" data-confirm="Перевести ПК в спящий режим?">Сон</button>
+            </div>
+          </div>
+          <div class="divider-line"></div>
+          <div class="sub-block">
+            <span class="recessed-label">Критическое питание (с подтверждением)</span>
+            <div class="btn-group-2">
+              <button type="button" class="keycap-btn danger-cta" id="btn-ask-reboot">Перезагрузка</button>
+              <button type="button" class="keycap-btn danger-cta" id="btn-ask-shutdown">Выключение</button>
+            </div>
+            <div class="confirm-bar" id="power-confirm-bar" hidden>
+              <span class="confirm-text" id="power-confirm-text">Подтвердите действие</span>
+              <div class="confirm-actions">
+                <button type="button" class="keycap-btn danger-cta" id="btn-power-confirm-yes">Подтвердить</button>
+                <button type="button" class="keycap-btn" id="btn-power-confirm-no">Отмена</button>
+              </div>
+            </div>
+          </div>
+        </article>
+        <article class="bento-card col-12" data-reveal style="--i: 2">
+          <div class="card-head">
+            <h3 class="card-title">VPN и сетевой статус</h3>
+            <span class="pill-mini mono" id="vpn-state-pill">Проверка...</span>
+          </div>
+          <div class="vpn-layout">
+            <div class="recessed-box vpn-info-box">
+              <div class="recessed-label">Текущее подключение / IP</div>
+              <div class="recessed-value mono" id="vpn-details">—</div>
+            </div>
+            <div class="vpn-actions">
+              <button type="button" class="keycap-btn" data-api-post="/api/vpn/amnezia">Включить Amnezia</button>
+              <button type="button" class="keycap-btn" data-api-post="/api/vpn/happ">Включить Happ</button>
+              <button type="button" class="keycap-btn" data-api-post="/api/vpn/disconnect">Отключить VPN</button>
+              <button type="button" class="keycap-btn" id="btn-refresh-vpn">Проверить IP</button>
+            </div>
+          </div>
+        </article>
+        <article class="bento-card col-12" data-reveal style="--i: 3">
+          <div class="card-head">
+            <h3 class="card-title">Автопоиск и запуск программ</h3>
+            <button type="button" class="keycap-btn" id="btn-refresh-apps">Обновить поиск</button>
+          </div>
+          <div class="core-tools-grid" id="core-tools-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-bottom:16px;">
+            <div class="recessed-box">
+              <div class="recessed-label">Antigravity / OpenCode / OpenRGB</div>
+              <div class="recessed-value mono">Сканирование...</div>
+            </div>
+          </div>
+          <div class="form-row" style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
+            <input type="text" id="app-launch-input" class="recessed-input" style="flex:1;min-width:220px;" placeholder="Название или путь (.exe / .lnk), например: Discord, Steam, OpenRGB, notepad" aria-label="Название или путь к программе">
+            <button type="button" class="keycap-btn keycap-primary" id="btn-launch-app">Запустить</button>
+          </div>
+          <div id="apps-list" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px;max-height:240px;overflow-y:auto;padding-right:4px;"></div>
+        </article>
+      </div>
+    </section>
+    <section role="tabpanel" id="panel-pranks" aria-labelledby="tab-btn-pranks" class="tab-panel" hidden>
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Пранки и безопасность</h2>
+          <p class="section-sub">Визуальные эффекты, блокировка устройств ввода и экстренный сброс.</p>
+        </div>
+        <button type="button" class="keycap-btn danger-cta" id="btn-panic-pranks">СБРОСИТЬ ВСЁ (Panic)</button>
+      </div>
+      <div class="bento-grid">
+        <article class="bento-card col-8" data-reveal style="--i: 0">
+          <div class="card-head">
+            <h3 class="card-title">Системные эффекты (до 2 минут)</h3>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <span class="hand-note" title="При запуске из приложения эффект автоматически отключится по таймеру. Полный контроль и мгновенная отмена доступны в Telegram-боте.">авто-откат до 120 сек</span>
+              <select id="prank-duration-select" class="field-input" style="width:auto; padding:6px 10px;" title="Длительность эффекта при запуске из приложения (максимум 2 минуты)">
+                <option value="10">10 сек</option>
+                <option value="20" selected>20 сек</option>
+                <option value="45">45 сек</option>
+                <option value="60">60 сек</option>
+                <option value="120">120 сек (макс.)</option>
+              </select>
+            </div>
+          </div>
+          <div class="prank-list">
+            <div class="prank-item" title="Открывает полноэкранный фейковый «синий экран смерти» Windows на выбранное время">
+              <div class="prank-info">
+                <span class="prank-name">Синий экран (Fake BSOD)</span>
+                <span class="prank-desc">Полноэкранная имитация сбоя Windows с авто-откатом</span>
+              </div>
+              <div class="prank-btns">
+                <button type="button" class="keycap-btn" data-api-post="/api/prank/bsod/start" title="Включить фейковый синий экран на выбранное время">Запустить</button>
+                <button type="button" class="keycap-btn" data-api-post="/api/prank/bsod/stop" title="Немедленно закрыть фейковый синий экран">Стоп</button>
+              </div>
+            </div>
+            <div class="prank-item" title="Имитирует подвисание мыши и задержку отклика интерфейса">
+              <div class="prank-info">
+                <span class="prank-name">Лаги экрана и мыши</span>
+                <span class="prank-desc">Искусственные подтормаживания отклика системы</span>
+              </div>
+              <div class="prank-btns">
+                <button type="button" class="keycap-btn" data-api-post="/api/prank/lag/start" title="Включить режим искусственных лагов на выбранное время">Запустить</button>
+                <button type="button" class="keycap-btn" data-api-post="/api/prank/lag/stop" title="Остановить искусственные лаги">Стоп</button>
+              </div>
+            </div>
+            <div class="prank-item" title="Переворачивает изображение основного монитора на 180 градусов и возвращает обратно по таймеру">
+              <div class="prank-info">
+                <span class="prank-name">Переворот 180°</span>
+                <span class="prank-desc">Поворот ориентации основного монитора вверх ногами</span>
+              </div>
+              <div class="prank-btns">
+                <button type="button" class="keycap-btn" data-api-post="/api/prank/flip/start" title="Перевернуть экран на 180° на выбранное время">Запустить</button>
+                <button type="button" class="keycap-btn" data-api-post="/api/prank/flip/stop" title="Вернуть нормальную ориентацию экрана">Стоп</button>
+              </div>
+            </div>
+            <div class="prank-item" title="Показывает полноэкранный фейковый экран обновления Windows">
+              <div class="prank-info">
+                <span class="prank-name">Обновление Windows</span>
+                <span class="prank-desc">Экран установки обновлений с авто-закрытием по таймеру</span>
+              </div>
+              <div class="prank-btns">
+                <button type="button" class="keycap-btn" data-api-post="/api/prank/update/start" title="Показать фейковое обновление Windows">Запустить</button>
+                <button type="button" class="keycap-btn" data-api-post="/api/prank/update/stop" title="Закрыть фейковое обновление Windows">Стоп</button>
+              </div>
+            </div>
+            <div class="prank-item" title="Инвертирует движение курсора мыши по горизонтали и вертикали">
+              <div class="prank-info">
+                <span class="prank-name">Инверсия мыши</span>
+                <span class="prank-desc">Зеркальное перемещение курсора по осям X и Y</span>
+              </div>
+              <div class="prank-btns">
+                <button type="button" class="keycap-btn" data-api-post="/api/prank/mouse/start" title="Включить инверсию мыши на выбранное время">Запустить</button>
+                <button type="button" class="keycap-btn" data-api-post="/api/prank/mouse/stop" title="Вернуть обычное управление мышью">Стоп</button>
+              </div>
+            </div>
+          </div>
+        </article>
+        <article class="bento-card col-4" data-reveal style="--i: 1">
+          <div class="card-head">
+            <h3 class="card-title">Блокировка ввода (до 2 мин)</h3>
+          </div>
+          <p class="card-desc">
+            Временно блокирует клавиатуру и мышь (до 120 сек) с автоматической разблокировкой. Немедленно снять блокировку можно в Telegram-боте.
+          </p>
+          <select id="security-duration-select" class="field-input" style="margin-bottom: 12px;" title="Через сколько секунд клавиатура и мышь автоматически разблокируются (максимум 120 сек)">
+            <option value="15">15 секунд</option>
+            <option value="30" selected>30 секунд</option>
+            <option value="60">60 секунд</option>
+            <option value="120">120 секунд (макс. 2 мин)</option>
+          </select>
+          <div class="btn-stack">
+            <button type="button" class="keycap-btn danger-cta" data-api-post="/api/security/lock_input" title="Временно заблокировать клавиатуру и мышь на выбранный срок">Заблокировать ввод</button>
+            <button type="button" class="keycap-btn primary-cta" data-api-post="/api/security/unlock_input" title="Досрочно разблокировать клавиатуру и мышь">Разблокировать ввод</button>
+          </div>
+        </article>
+      </div>
+    </section>
+    <section role="tabpanel" id="panel-settings" aria-labelledby="tab-btn-settings" class="tab-panel" hidden>
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Настройки и логи</h2>
+          <p class="section-sub">Адрес локального API, параметры файла .env, автозапуск и журнал bot.log.</p>
+        </div>
+      </div>
+      <div class="bento-grid">
+        <article class="bento-card col-12" data-reveal style="--i: 0">
+          <div class="card-head">
+            <h3 class="card-title">Помощник: Токен Telegram и обход блокировок</h3>
+            <button type="button" class="keycap-btn primary-cta" id="btn-auto-bypass" title="Автоматически скачает ByeDPI (ciadpi.exe), запустит прокси и подберёт рабочий канал для Telegram">Авто-настройка обхода Telegram</button>
+          </div>
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px;">
+            <div class="recessed-banner" style="flex-direction:column; align-items:flex-start; gap:6px;">
+              <strong>1. Как получить токен бота и свой User ID:</strong>
+              <span class="card-desc">1) Откройте в Telegram <b>@BotFather</b> → отправьте <code>/newbot</code> → задайте имя и <code>username</code> → скопируйте выданный токен.</span>
+              <span class="card-desc">2) Откройте <b>@userinfobot</b> → нажмите Start → скопируйте число <b>Id</b> (чтобы ботом могли управлять только вы).</span>
+              <span class="card-desc">3) Вставьте токен в поле <code>TELEGRAM_BOT_TOKEN</code> и ID в <code>ADMIN_USER_IDS</code> ниже, затем нажмите «Сохранить .env» и «Рестарт бота».</span>
+            </div>
+            <div class="recessed-banner" style="flex-direction:column; align-items:flex-start; gap:6px;">
+              <strong>2. Как работает обход блокировок:</strong>
+              <span class="card-desc">Нажмите «Авто-настройка обхода Telegram» — программа сама скачает <b>ByeDPI (ciadpi)</b>, запустит локальный прокси и проверит доступ.</span>
+              <span class="card-desc">Если провайдер режет даже ByeDPI — вставьте свой адрес <b>Cloudflare Worker</b> в поле <code>TELEGRAM_API_BASE</code> (например, <code>https://tg-relay...workers.dev</code>) и выберите режим <b>combined</b>.</span>
+              <div id="auto-bypass-report" class="mono" style="font-size:12px; color:var(--accent); margin-top:4px;"></div>
+            </div>
+          </div>
+          <div class="divider-line" style="margin: 14px 0;"></div>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; flex:1 1 420px;">
+              <span class="pill-mini mono" id="updater-version-pill">Версия: v1.1.0</span>
+              <input type="text" id="updater-repo-input" class="recessed-input mono" style="max-width:250px;" placeholder="kotpers67-spec/pc-bot-controller" title="GitHub репозиторий в формате владелец/репозиторий">
+              <button type="button" class="keycap-btn" id="btn-check-update" title="Загрузить список релизов и проверить обновления в GitHub">Проверить / Список версий</button>
+              <select id="updater-version-select" class="recessed-select mono" style="min-width:170px;" hidden title="Выберите любую версию (новую для обновления или старую для отката)"></select>
+              <button type="button" class="keycap-btn primary-cta" id="btn-apply-update" hidden title="Скачать выбранную версию с GitHub и установить поверх текущей">Установить версию</button>
+            </div>
+            <div style="display:flex; align-items:center; gap:10px;">
+              <span class="switch-desc">Автопроверка GitHub</span>
+              <button type="button" role="switch" aria-checked="true" class="tactile-switch" id="switch-updater-auto" aria-label="Автопроверка обновлений на GitHub" title="Включить или выключить автоматическую проверку обновлений с GitHub">
+                <span class="switch-track">
+                  <span class="switch-led" aria-hidden="true"></span>
+                  <span class="switch-thumb" aria-hidden="true"></span>
+                </span>
+              </button>
+            </div>
+          </div>
+          <span class="card-desc mono" id="updater-status-text" style="margin-top:8px; display:block;"></span>
+        </article>
+        <article class="bento-card col-5" data-reveal style="--i: 0">
+          <div class="card-head">
+            <h3 class="card-title">Подключение и .env</h3>
+            <span class="pill-mini mono" id="autostart-pill">Автозапуск: —</span>
+          </div>
+          <div class="form-group">
+            <label for="input-api-base" class="field-label">Базовый URL API</label>
+            <div class="inline-field">
+              <input type="url" id="input-api-base" class="recessed-input mono" placeholder="http://127.0.0.1:8090">
+              <button type="button" class="keycap-btn" id="btn-save-api-base">Сохранить</button>
+            </div>
+          </div>
+          <div class="divider-line"></div>
+          <form id="env-settings-form" class="env-form">
+            <div class="form-group">
+              <label for="env-workspace" class="field-label">DEFAULT_WORKSPACE</label>
+              <input type="text" id="env-workspace" class="recessed-input mono" placeholder="C:\Projects">
+            </div>
+            <div class="form-row-2">
+              <div class="form-group">
+                <label for="env-poll" class="field-label">STEP_POLL_INTERVAL (с)</label>
+                <input type="number" step="0.5" min="1" id="env-poll" class="recessed-input mono" placeholder="3">
+              </div>
+              <div class="form-group">
+                <label for="env-port" class="field-label">WEBAPP_PORT</label>
+                <input type="number" min="1024" max="65535" id="env-port" class="recessed-input mono" placeholder="8090">
+              </div>
+            </div>
+            <div class="switch-row compact">
+              <div class="switch-copy">
+                <span class="switch-title">AUTO_SCREENSHOT_ON_FINISH</span>
+                <span class="switch-desc">Автоснимок после завершения задачи</span>
+              </div>
+              <button type="button" role="switch" aria-checked="false" class="tactile-switch" id="switch-env-autoshot" aria-label="Автоснимок после завершения задачи">
+                <span class="switch-track">
+                  <span class="switch-led" aria-hidden="true"></span>
+                  <span class="switch-thumb" aria-hidden="true"></span>
+                </span>
+              </button>
+            </div>
+            <div class="form-group">
+              <label for="env-amnezia" class="field-label">AMNEZIA_EXE_PATH</label>
+              <input type="text" id="env-amnezia" class="recessed-input mono" placeholder="C:\Program Files\AmneziaVPN\AmneziaVPN.exe">
+            </div>
+            <div class="form-group">
+              <label for="env-vpn-kw" class="field-label">VPN_INTERFACE_KEYWORDS</label>
+              <input type="text" id="env-vpn-kw" class="recessed-input mono" placeholder="amnezia,wireguard,tun,happ">
+            </div>
+            <div class="divider-line"></div>
+            <div class="form-group">
+              <label for="env-bypass-mode" class="field-label">Режим обхода блокировок Telegram</label>
+              <select id="env-bypass-mode" class="recessed-input mono">
+                <option value="auto">auto — Автовыбор рабочего канала</option>
+                <option value="combined">combined — Комбинированный (Cloudflare + Прокси/ByeDPI)</option>
+                <option value="cloudflare">cloudflare — Только Cloudflare Worker</option>
+                <option value="byedpi">byedpi — Только ByeDPI (ciadpi 127.0.0.1:10800)</option>
+                <option value="proxy">proxy — Прокси (SOCKS5 / HTTP / V2Ray / Clash / Tor)</option>
+                <option value="direct">direct — Прямое подключение</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="env-api-base" class="field-label">TELEGRAM_API_BASE (Cloudflare Worker)</label>
+              <input type="url" id="env-api-base" class="recessed-input mono" placeholder="https://your-worker.workers.dev">
+            </div>
+            <div class="form-group">
+              <label for="env-proxy-url" class="field-label">TELEGRAM_PROXY_URL (SOCKS5 / HTTP / HTTPS)</label>
+              <input type="text" id="env-proxy-url" class="recessed-input mono" placeholder="socks5://127.0.0.1:10800">
+            </div>
+            <div class="form-group">
+              <label for="env-byedpi-args" class="field-label">BYEDPI_ARGS (параметры ciadpi)</label>
+              <input type="text" id="env-byedpi-args" class="recessed-input mono" placeholder="--split 1 --disorder 3+s --mod-http=h,d --auto=torst --tlsrec 1+s">
+            </div>
+            <div class="form-group">
+              <button type="button" class="keycap-btn" id="btn-probe-bypass">Проверить все каналы обхода</button>
+              <div id="bypass-probe-results" class="mono" style="margin-top:8px;font-size:12px;display:flex;flex-direction:column;gap:4px;"></div>
+            </div>
+            <div class="divider-line"></div>
+            <div class="form-group">
+              <label for="env-token" class="field-label">TELEGRAM_BOT_TOKEN (необязательно)</label>
+              <input type="password" id="env-token" class="recessed-input mono" autocomplete="off" placeholder="Оставьте пустым, чтобы не менять">
+            </div>
+            <div class="form-group">
+              <label for="env-admins" class="field-label">ADMIN_USER_IDS (необязательно)</label>
+              <input type="text" id="env-admins" class="recessed-input mono" placeholder="Оставьте пустым, чтобы не менять">
+            </div>
+            <div class="btn-group-2">
+              <button type="submit" class="keycap-btn primary-cta">Сохранить .env</button>
+              <button type="button" class="keycap-btn danger-cta" data-api-post="/api/bot/restart" data-confirm="Перезапустить сервер и бота?">Рестарт бота</button>
+            </div>
+          </form>
+        </article>
+        <article class="bento-card col-7 log-card" data-reveal style="--i: 1">
+          <div class="card-head">
+            <h3 class="card-title">Журнал logs/bot.log</h3>
+            <div class="log-controls">
+              <select id="log-lines-select" class="recessed-select mono" aria-label="Количество строк журнала">
+                <option value="50">50 строк</option>
+                <option value="120" selected>120 строк</option>
+                <option value="300">300 строк</option>
+              </select>
+              <button type="button" class="keycap-btn" id="btn-refresh-logs">Обновить</button>
+            </div>
+          </div>
+          <div class="switch-row compact">
+            <div class="switch-copy">
+              <span class="switch-title">Автообновление журнала</span>
+              <span class="switch-desc">Опрос последних записей каждые 4 секунды</span>
+            </div>
+            <button type="button" role="switch" aria-checked="false" class="tactile-switch" id="switch-auto-logs" aria-label="Автообновление журнала">
+              <span class="switch-track">
+                <span class="switch-led" aria-hidden="true"></span>
+                <span class="switch-thumb" aria-hidden="true"></span>
+              </span>
+            </button>
+          </div>
+          <pre class="log-viewer mono" id="log-viewer" tabindex="0">Загрузка журнала...</pre>
+        </article>
+      </div>
+    </section>
+  </main>
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span class="mono">Antigravity PC Controller</span>
+      <span class="mono" id="footer-api-url">http://127.0.0.1:8090</span>
+    </div>
+  </footer>
+  <script src="./app.js"></script>
+</body>
+</html>

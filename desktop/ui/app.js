@@ -1,0 +1,1282 @@
+(() => {
+  'use strict';
+  const STORAGE_API_KEY = 'ag_api_base';
+  const STORAGE_THEME_KEY = 'ag_theme';
+  const DEFAULT_API_BASE = 'http://127.0.0.1:8090';
+  const state = {
+    apiBase: (localStorage.getItem(STORAGE_API_KEY) || DEFAULT_API_BASE).replace(/\/+$/, ''),
+    activeTab: 'dashboard',
+    autoScreenshotTimer: null,
+    autoLogsTimer: null,
+    statusTimer: null,
+    pendingPowerAction: null,
+    hasAnimatedMetrics: false,
+    screenshotObjectUrl: null,
+  };
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  function showToast(message, kind = 'ok') {
+    const region = $('#toast-region');
+    if (!region) return;
+    const el = document.createElement('div');
+    el.className = `toast is-${kind}`;
+    el.textContent = message;
+    region.appendChild(el);
+    setTimeout(() => {
+      el.style.opacity = '0';
+      el.style.transform = 'translateY(8px)';
+      el.style.transition = 'opacity 0.25s ease, transform 0.25s ease';
+      setTimeout(() => el.remove(), 260);
+    }, 3200);
+  }
+  function apiUrl(path) {
+    return `${state.apiBase}${path.startsWith('/') ? path : `/${path}`}`;
+  }
+  async function apiRequest(path, options = {}) {
+    const res = await fetch(apiUrl(path), {
+      headers: {
+        'Content-Type': 'application/json',
+        ...(options.headers || {}),
+      },
+      ...options,
+    });
+    const contentType = res.headers.get('content-type') || '';
+    if (!res.ok) {
+      let errMsg = `HTTP ${res.status}`;
+      if (contentType.includes('application/json')) {
+        const errData = await res.json().catch(() => null);
+        if (errData && (errData.error || errData.detail || errData.message)) {
+          errMsg = errData.error || errData.detail || errData.message;
+        }
+      }
+      throw new Error(errMsg);
+    }
+    if (contentType.includes('application/json')) {
+      const json = await res.json();
+      if (json && typeof json === 'object' && json.success === false && json.error && !path.startsWith('/api/quotas')) {
+        throw new Error(json.error);
+      }
+      return json;
+    }
+    return res.text();
+  }
+  async function apiGet(path) {
+    return apiRequest(path, { method: 'GET' });
+  }
+  async function apiPost(path, body = null) {
+    return apiRequest(path, {
+      method: 'POST',
+      body: body !== null ? JSON.stringify(body) : undefined,
+    });
+  }
+  function applyTheme(theme) {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem(STORAGE_THEME_KEY, theme);
+  }
+  function initTheme() {
+    const saved = localStorage.getItem(STORAGE_THEME_KEY);
+    applyTheme(saved === 'light' ? 'light' : 'dark');
+    const toggleBtn = $('#theme-toggle');
+    if (!toggleBtn) return;
+    toggleBtn.addEventListener('click', (e) => {
+      const current = document.documentElement.getAttribute('data-theme') || 'dark';
+      const next = current === 'dark' ? 'light' : 'dark';
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (!document.startViewTransition || reduced) {
+        applyTheme(next);
+        return;
+      }
+      const x = e.clientX || window.innerWidth / 2;
+      const y = e.clientY || 32;
+      const endRadius = Math.hypot(
+        Math.max(x, window.innerWidth - x),
+        Math.max(y, window.innerHeight - y)
+      );
+      const transition = document.startViewTransition(() => {
+        applyTheme(next);
+      });
+      transition.ready.then(() => {
+        document.documentElement.animate(
+          {
+            clipPath: [
+              `circle(0px at ${x}px ${y}px)`,
+              `circle(${endRadius}px at ${x}px ${y}px)`,
+            ],
+          },
+          {
+            duration: 500,
+            easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
+            pseudoElement: '::view-transition-new(root)',
+          }
+        );
+      });
+    });
+  }
+  function syncNavPill() {
+    const tablist = $('#main-tablist');
+    const pill = $('#nav-pill');
+    const active = $('.tab-btn.is-active', tablist);
+    if (!tablist || !pill || !active) return;
+    const listRect = tablist.getBoundingClientRect();
+    const btnRect = active.getBoundingClientRect();
+    const offsetX = btnRect.left - listRect.left;
+    pill.style.width = `${btnRect.width}px`;
+    pill.style.transform = `translateX(${offsetX}px)`;
+  }
+  function switchTab(tabName) {
+    state.activeTab = tabName;
+    const tabs = $$('.tab-btn');
+    const panels = $$('.tab-panel');
+    tabs.forEach((btn) => {
+      const active = btn.dataset.tab === tabName;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', String(active));
+      btn.tabIndex = active ? 0 : -1;
+    });
+    panels.forEach((panel) => {
+      const active = panel.id === `panel-${tabName}`;
+      panel.hidden = !active;
+      panel.classList.toggle('is-active', active);
+      if (active) {
+        $$('[data-reveal]', panel).forEach((el) => el.classList.add('is-visible'));
+      }
+    });
+    syncNavPill();
+    if (tabName === 'accounts') {
+      loadAccounts();
+      loadQuotas();
+    } else if (tabName === 'light') {
+      loadLightStatus();
+      loadOpenRgbStatus();
+      loadBleStatus();
+    } else if (tabName === 'system') {
+      loadVpnStatus();
+      loadApps(false);
+    } else if (tabName === 'settings') {
+      loadSettings();
+      loadLogs();
+      loadUpdaterStatus();
+    }
+  }
+  function initTabs() {
+    const tabs = $$('.tab-btn');
+    tabs.forEach((btn, idx) => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+      btn.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+          e.preventDefault();
+          const dir = e.key === 'ArrowRight' ? 1 : -1;
+          const next = tabs[(idx + dir + tabs.length) % tabs.length];
+          next.focus();
+          switchTab(next.dataset.tab);
+        }
+      });
+    });
+    window.addEventListener('resize', syncNavPill);
+    requestAnimationFrame(syncNavPill);
+  }
+  function initCursorSpotlight() {
+  }
+  function initMagneticCtas() {
+    if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    $$('.magnetic-cta').forEach((btn) => {
+      btn.addEventListener('pointermove', (e) => {
+        const rect = btn.getBoundingClientRect();
+        const dx = ((e.clientX - rect.left) / rect.width - 0.5) * 10;
+        const dy = ((e.clientY - rect.top) / rect.height - 0.5) * 8;
+        btn.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
+      });
+      btn.addEventListener('pointerleave', () => {
+        btn.style.transform = 'translate3d(0, 0, 0)';
+      });
+    });
+  }
+  function initScrollReveals() {
+    const items = $$('[data-reveal]');
+    if (!('IntersectionObserver' in window)) {
+      items.forEach((el) => el.classList.add('is-visible'));
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('is-visible');
+            observer.unobserve(entry.target);
+          }
+        });
+      },
+      { threshold: 0.12, rootMargin: '0px 0px -48px 0px' }
+    );
+    items.forEach((el) => observer.observe(el));
+  }
+  function animateValue(el, target, suffix = '%') {
+    if (!el) return;
+    if (state.hasAnimatedMetrics || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      el.textContent = `${Math.round(target)}${suffix}`;
+      return;
+    }
+    const start = performance.now();
+    const duration = 900;
+    function frame(now) {
+      const t = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      el.textContent = `${Math.round(target * eased)}${suffix}`;
+      if (t < 1) requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  }
+  function setSwitchState(btn, checked) {
+    if (!btn) return;
+    btn.setAttribute('aria-checked', checked ? 'true' : 'false');
+  }
+  function isSwitchChecked(btn) {
+    return btn?.getAttribute('aria-checked') === 'true';
+  }
+  function setConnStatus(online, text) {
+    const pill = $('#conn-pill');
+    const label = $('#conn-pill-text');
+    const heroPill = $('#hero-bot-pill');
+    const heroText = $('#hero-bot-status');
+    if (pill) {
+      pill.classList.toggle('is-online', online);
+      pill.classList.toggle('is-offline', !online);
+    }
+    if (label) label.textContent = text;
+    if (heroPill) {
+      heroPill.classList.toggle('is-online', online);
+      heroPill.classList.toggle('is-offline', !online);
+    }
+    if (heroText) heroText.textContent = online ? 'Локальный сервер активен' : 'Сервер недоступен';
+  }
+  function hexToRgb(hex) {
+    const clean = hex.replace('#', '');
+    const num = parseInt(clean, 16);
+    return {
+      r: (num >> 16) & 255,
+      g: (num >> 8) & 255,
+      b: num & 255,
+    };
+  }
+  async function loadStatus() {
+    try {
+      const data = await apiGet('/api/status');
+      const hostLabel = state.apiBase.replace(/^https?:\/\//, '');
+      setConnStatus(true, `Онлайн · ${hostLabel}`);
+      const cpu = Number(data.cpu ?? 0);
+      const ram = Number(data.ram ?? 0);
+      const disk = Number(data.disk ?? 0);
+      animateValue($('#val-cpu'), cpu, '%');
+      state.hasAnimatedMetrics = true;
+      $('#bar-cpu').style.transform = `scaleX(${Math.min(1, Math.max(0, cpu / 100))})`;
+      $('#val-ram').textContent = `${Math.round(ram)}% · ${data.ram_used_gb ?? '—'} / ${data.ram_total_gb ?? '—'} ГБ`;
+      $('#bar-ram').style.transform = `scaleX(${Math.min(1, Math.max(0, ram / 100))})`;
+      $('#val-disk').textContent = `${Math.round(disk)}% · ${data.disk_free_gb ?? '—'} ГБ свободно`;
+      $('#bar-disk').style.transform = `scaleX(${Math.min(1, Math.max(0, disk / 100))})`;
+      $('#telemetry-updated').textContent = new Date().toLocaleTimeString('ru-RU');
+      const ag = data.antigravity || {};
+      const agPill = $('#ag-state-pill');
+      if (agPill) {
+        agPill.textContent = ag.running ? 'Запущен' : 'Остановлен';
+        agPill.classList.toggle('is-ok', Boolean(ag.running));
+        agPill.classList.toggle('is-off', !ag.running);
+      }
+      $('#ag-pid-port').textContent = ag.running ? `${ag.pid || '—'} / :${ag.port || '—'}` : '—';
+      $('#ag-active-email').textContent = ag.active_email || 'Не определён';
+      $('#ag-autorot-text').textContent = ag.autorot ? 'Включена' : 'Выключена';
+      const oc = data.opencode || {};
+      const ocPill = $('#oc-state-pill');
+      if (ocPill) {
+        ocPill.textContent = oc.running ? 'Запущен' : 'Остановлен';
+        ocPill.classList.toggle('is-ok', Boolean(oc.running));
+        ocPill.classList.toggle('is-off', !oc.running);
+      }
+      $('#oc-pid').textContent = oc.running ? String(oc.pid || '—') : '—';
+      const bot = data.bot || {};
+      $('#bot-uptime-pill').textContent = `PID ${bot.pid ?? data.pid ?? '—'}`;
+      const light = data.light || {};
+      const lightAvail = light.available ?? light.connected ?? true;
+      $('#dash-light-status').textContent = !lightAvail
+        ? 'Отключена'
+        : (light.strip_off ? 'Выключена' : (light.mode || (light.power ? 'Включена' : 'Готова')));
+      const vpn = data.vpn || {};
+      const vpnConn = Boolean(vpn.is_connected ?? vpn.connected);
+      $('#dash-vpn-status').textContent = vpnConn
+        ? (vpn.current_server || vpn.provider || vpn.interface || 'Активен')
+        : 'Отключён';
+      if (data.audio && $('#audio-state-pill')) {
+        const vol = data.audio.volume != null ? `${data.audio.volume}%` : '';
+        $('#audio-state-pill').textContent = data.audio.muted ? 'Звук: Mute' : `Звук: ${vol || 'Активен'}`;
+      }
+    } catch (err) {
+      setConnStatus(false, 'Нет связи с API');
+    }
+  }
+  async function loadAccounts() {
+    try {
+      const data = await apiGet('/api/accounts');
+      const accounts = Array.isArray(data) ? data : (data.accounts || []);
+      const activeEmail = data.active_email || accounts.find((a) => a.active)?.email || 'Не определён';
+      const autorot = Boolean(data.autorot ?? data.auto_rotation);
+      $('#acc-active-email').textContent = activeEmail;
+      $('#acc-count-pill').textContent = `${accounts.length} проф.`;
+      setSwitchState($('#switch-autorot'), autorot);
+      const listEl = $('#account-list');
+      if (!accounts.length) {
+        listEl.innerHTML = '<div class="empty-state">Сохранённых аккаунтов пока нет.</div>';
+        return;
+      }
+      listEl.innerHTML = '';
+      accounts.forEach((acc) => {
+        const email = typeof acc === 'string' ? acc : (acc.email || acc.name || 'unknown');
+        const isActive = email === activeEmail || Boolean(acc.active);
+        const row = document.createElement('div');
+        row.className = 'account-row';
+        const span = document.createElement('span');
+        span.className = 'account-email mono';
+        span.textContent = email;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `keycap-btn ${isActive ? 'is-selected' : ''}`;
+        btn.textContent = isActive ? 'Активен' : 'Выбрать';
+        btn.disabled = isActive;
+        btn.addEventListener('click', async () => {
+          try {
+            await apiPost('/api/accounts/select', { email });
+            showToast(`Аккаунт переключён: ${email}`);
+            loadAccounts();
+            loadStatus();
+          } catch (err) {
+            showToast(`Ошибка переключения: ${err.message}`, 'error');
+          }
+        });
+        row.append(span, btn);
+        listEl.appendChild(row);
+      });
+    } catch (err) {
+      $('#account-list').innerHTML = `<div class="empty-state">Ошибка загрузки: ${err.message}</div>`;
+    }
+  }
+  function renderQuotaBar(label, pctRaw) {
+    const pct = Math.min(100, Math.max(0, Number(pctRaw ?? 0)));
+    const cls = pct < 20 ? 'accent-danger' : pct < 50 ? 'accent-warm' : '';
+    return `
+      <div class="metric-row">
+        <div class="metric-meta">
+          <span class="metric-label">${label}</span>
+          <span class="metric-value mono">${Math.round(pct)}%</span>
+        </div>
+        <div class="meter-track">
+          <div class="meter-fill ${cls}" style="transform: scaleX(${pct / 100})"></div>
+        </div>
+      </div>
+    `;
+  }
+  async function loadQuotas() {
+    const grid = $('#quotas-grid');
+    try {
+      const data = await apiGet('/api/quotas');
+      $('#quotas-updated').textContent = new Date().toLocaleTimeString('ru-RU');
+      const models = [];
+      if (data.groups && typeof data.groups === 'object' && !Array.isArray(data.groups)) {
+        Object.entries(data.groups).forEach(([key, grp]) => {
+          if (grp && typeof grp === 'object') {
+            models.push({ name: grp.group_name || key, ...grp });
+          }
+        });
+      } else if (data.gemini || data.claude) {
+        if (data.gemini) models.push({ name: 'Gemini', ...data.gemini });
+        if (data.claude) models.push({ name: 'Claude', ...data.claude });
+      } else if (Array.isArray(data.models)) {
+        data.models.forEach((m) => models.push(m));
+      } else if (Array.isArray(data)) {
+        data.forEach((m) => models.push(m));
+      }
+      if (!models.length) {
+        const text = data.error
+          ? `Квоты недоступны: ${data.error}`
+          : (data.summary || data.text || 'Нет данных о квотах (проверьте, запущен ли Antigravity).');
+        grid.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1;">${text}</div>`;
+        return;
+      }
+      grid.innerHTML = models.map((m) => {
+        const title = m.group_name || m.name || m.model || 'Модель';
+        const q5hObj = m.five_hour && typeof m.five_hour === 'object' ? m.five_hour : null;
+        const qWeekObj = m.weekly && typeof m.weekly === 'object' ? m.weekly : null;
+        const q5h = q5hObj ? q5hObj.percentage : (m.h5 ?? m.quota_5h ?? m.five_hour ?? m.remaining_5h ?? 100);
+        const qWeek = qWeekObj ? qWeekObj.percentage : (m.weekly ?? m.quota_weekly ?? m.week ?? m.remaining_weekly ?? 100);
+        const label5h = q5hObj?.time_left_str ? `Окно 5 часов (${q5hObj.time_left_str})` : 'Окно 5 часов';
+        const labelWeek = qWeekObj?.time_left_str ? `Недельный лимит (${qWeekObj.time_left_str})` : 'Недельный лимит';
+        return `
+          <div class="quota-panel">
+            <h4 class="quota-panel-title">${title}</h4>
+            ${renderQuotaBar(label5h, q5h)}
+            ${renderQuotaBar(labelWeek, qWeek)}
+          </div>
+        `;
+      }).join('');
+    } catch (err) {
+      grid.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1;">Не удалось получить квоты: ${err.message}</div>`;
+    }
+  }
+  async function loadLightStatus() {
+    try {
+      const data = await apiGet('/api/light/status');
+      const pill = $('#light-conn-pill');
+      const text = $('#light-conn-text');
+      const online = Boolean(data.available ?? data.connected ?? data.pc_sync_running);
+      if (pill) {
+        pill.classList.toggle('is-online', online);
+        pill.classList.toggle('is-offline', !online);
+      }
+      if (text) text.textContent = online ? 'ESP32: подключён' : 'ESP32: нет связи';
+      const powerOn = typeof data.strip_off === 'boolean'
+        ? !data.strip_off
+        : Boolean(data.power ?? data.on ?? true);
+      setSwitchState($('#switch-light-power'), powerOn);
+      setSwitchState($('#switch-light-ambilight'), Boolean(data.ambilight ?? data.mode === 'AMBILIGHT'));
+      $('#light-mode-badge').textContent = data.mode || data.preset || '—';
+      $$('.mode-btn').forEach((btn) => {
+        btn.classList.toggle('is-selected', btn.dataset.lightMode === data.mode);
+      });
+      $$('.preset-btn').forEach((btn) => {
+        btn.classList.toggle('is-selected', btn.dataset.lightPreset === data.preset);
+      });
+      if (data.openrgb) {
+        updateOpenRgbUi(data.openrgb);
+      }
+    } catch (err) {
+      const text = $('#light-conn-text');
+      if (text) text.textContent = 'ESP32: ошибка опроса';
+    }
+  }
+  function updateOpenRgbUi(data) {
+    const pill = $('#openrgb-conn-pill');
+    if (pill) {
+      const connected = Boolean(data.connected || data.sdk_connected || data.cli_available);
+      pill.textContent = data.sdk_connected
+        ? '127.0.0.1:6742 · SDK активен'
+        : data.cli_available
+          ? 'OpenRGB найден · SDK не запущен'
+          : 'OpenRGB не найден';
+      pill.classList.toggle('is-ok', Boolean(data.sdk_connected));
+      pill.classList.toggle('is-off', !data.sdk_connected);
+    }
+    const banner = $('#openrgb-missing-banner');
+    const bannerText = $('#openrgb-missing-text');
+    const installBtn = $('#btn-openrgb-install');
+    const startBtn = $('#btn-openrgb-start');
+    if (banner) {
+      const needsHelp = !data.sdk_connected;
+      banner.hidden = !needsHelp;
+      if (!data.cli_available) {
+        if (bannerText) {
+          bannerText.textContent = 'OpenRGB не обнаружен на ПК. Нажмите «Скачать и установить OpenRGB», чтобы автоматически загрузить портативную версию и запустить SDK-сервер.';
+        }
+        if (installBtn) installBtn.hidden = false;
+        if (startBtn) startBtn.hidden = true;
+      } else if (!data.sdk_connected) {
+        if (bannerText) {
+          bannerText.textContent = 'OpenRGB установлен, но фоновый SDK-сервер (порт 6742) не запущен. Запустите его одной кнопкой.';
+        }
+        if (installBtn) installBtn.hidden = true;
+        if (startBtn) startBtn.hidden = false;
+      }
+    }
+    if (typeof data.auto_off_enabled === 'boolean') {
+      setSwitchState($('#switch-openrgb-auto-off'), data.auto_off_enabled);
+    }
+  }
+  function updateBleUi(data) {
+    const pill = $('#ble-conn-pill');
+    const selected = data?.selected;
+    if (pill) {
+      if (selected && selected.address) {
+        pill.textContent = `${selected.name || selected.address} · ${selected.protocol_label || selected.protocol}`;
+        pill.classList.add('is-ok');
+        pill.classList.remove('is-off');
+      } else {
+        pill.textContent = 'Лента не выбрана';
+        pill.classList.remove('is-ok');
+        pill.classList.add('is-off');
+      }
+    }
+    const protoSel = $('#ble-protocol-select');
+    if (protoSel && selected?.protocol) {
+      protoSel.value = selected.protocol;
+    }
+    if (Array.isArray(data?.last_scan) && data.last_scan.length > 0) {
+      renderBleDevices(data.last_scan, selected?.address);
+    }
+  }
+  function renderBleDevices(devices, activeAddr = '') {
+    const list = $('#ble-devices-list');
+    if (!list) return;
+    if (!devices || devices.length === 0) {
+      list.innerHTML = '<p class="card-desc">Bluetooth-устройства не найдены. Убедитесь, что лента включена в розетку и Bluetooth включён на ПК.</p>';
+      return;
+    }
+    list.innerHTML = '';
+    devices.forEach((dev) => {
+      const row = document.createElement('div');
+      row.className = 'prank-item';
+      const isSelected = activeAddr && dev.address?.toLowerCase() === activeAddr.toLowerCase();
+      const badge = dev.is_likely_led ? 'LED-лента' : 'BLE устройство';
+      row.innerHTML = `
+        <div class="prank-info">
+          <span class="prank-name">${escapeHtml(dev.name || 'Без имени')} <span class="pill-mini mono">${escapeHtml(badge)} · ${dev.rssi ?? '?'} dBm</span></span>
+          <span class="prank-desc mono">${escapeHtml(dev.address)} · Протокол: ${escapeHtml(dev.protocol_label || dev.protocol || 'Авто')}</span>
+        </div>
+        <div class="prank-btns">
+          <button type="button" class="keycap-btn ${isSelected ? 'primary-cta' : ''}" data-ble-connect="${escapeHtml(dev.address)}" title="Подключиться к устройству и автоматически подобрать характеристики управления">${isSelected ? 'Подключено' : 'Подключить'}</button>
+        </div>
+      `;
+      list.appendChild(row);
+    });
+  }
+  async function loadBleStatus() {
+    try {
+      const data = await apiGet('/api/ble/status');
+      updateBleUi(data);
+    } catch {
+    }
+  }
+  async function loadOpenRgbStatus() {
+    try {
+      const data = await apiGet('/api/openrgb/status');
+      updateOpenRgbUi(data);
+    } catch {
+    }
+  }
+  async function loadScreenshot() {
+    const img = $('#screenshot-img');
+    const placeholder = $('#screenshot-placeholder');
+    const timeLabel = $('#screenshot-time');
+    try {
+      const res = await fetch(apiUrl(`/api/screenshot?t=${Date.now()}`));
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const ct = res.headers.get('content-type') || '';
+      if (ct.includes('application/json')) {
+        const data = await res.json();
+        const b64 = data.image || data.base64 || data.data;
+        if (!b64) throw new Error('Пустой ответ');
+        img.src = b64.startsWith('data:') ? b64 : `data:image/png;base64,${b64}`;
+      } else {
+        const blob = await res.blob();
+        if (state.screenshotObjectUrl) URL.revokeObjectURL(state.screenshotObjectUrl);
+        state.screenshotObjectUrl = URL.createObjectURL(blob);
+        img.src = state.screenshotObjectUrl;
+      }
+      img.hidden = false;
+      placeholder.hidden = true;
+      timeLabel.textContent = new Date().toLocaleTimeString('ru-RU');
+    } catch (err) {
+      showToast(`Снимок экрана недоступен: ${err.message}`, 'error');
+    }
+  }
+  async function loadVpnStatus() {
+    const pill = $('#vpn-state-pill');
+    const details = $('#vpn-details');
+    try {
+      const data = await apiGet('/api/vpn/status');
+      const connected = Boolean(data.is_connected ?? data.connected ?? data.active);
+      pill.textContent = connected ? 'VPN активен' : 'VPN отключён';
+      pill.classList.toggle('is-ok', connected);
+      pill.classList.toggle('is-off', !connected);
+      const parts = [];
+      const srv = data.current_server && data.current_server !== 'None' ? data.current_server : (data.name || data.client || data.provider);
+      if (srv && srv !== 'none') parts.push(srv);
+      if (data.interface) parts.push(`Интерфейс: ${data.interface}`);
+      if (data.ip && data.ip !== 'Unknown') parts.push(`IP: ${data.ip}`);
+      if (data.country && data.country !== 'Unknown') parts.push(data.country);
+      details.textContent = parts.length ? parts.join(' · ') : (data.status_text || 'Нет активного туннеля');
+    } catch (err) {
+      pill.textContent = 'Ошибка';
+      details.textContent = err.message;
+    }
+  }
+  async function loadUpdaterStatus() {
+    try {
+      const data = await apiGet('/api/updater/status');
+      const pill = $('#updater-version-pill');
+      const repoInput = $('#updater-repo-input');
+      const sw = $('#switch-updater-auto');
+      if (pill && data.current_version) pill.textContent = `Версия: v${data.current_version}`;
+      if (repoInput && data.repo && !repoInput.value) repoInput.value = data.repo;
+      if (sw && typeof data.auto_check === 'boolean') setSwitchState(sw, data.auto_check);
+    } catch {
+    }
+  }
+  async function loadSettings() {
+    try {
+      const data = await apiGet('/api/settings');
+      const env = data.settings || data;
+      $('#env-workspace').value = env.DEFAULT_WORKSPACE ?? '';
+      $('#env-poll').value = env.STEP_POLL_INTERVAL ?? '';
+      $('#env-port').value = env.WEBAPP_PORT ?? '';
+      $('#env-amnezia').value = env.AMNEZIA_EXE_PATH ?? '';
+      $('#env-vpn-kw').value = env.VPN_INTERFACE_KEYWORDS ?? '';
+      if ($('#env-bypass-mode')) $('#env-bypass-mode').value = env.TELEGRAM_BYPASS_MODE || 'auto';
+      if ($('#env-api-base')) $('#env-api-base').value = env.TELEGRAM_API_BASE ?? '';
+      if ($('#env-proxy-url')) $('#env-proxy-url').value = env.TELEGRAM_PROXY_URL ?? '';
+      if ($('#env-byedpi-args')) $('#env-byedpi-args').value = env.BYEDPI_ARGS ?? '';
+      $('#env-admins').value = env.ADMIN_USER_IDS ?? '';
+      setSwitchState(
+        $('#switch-env-autoshot'),
+        String(env.AUTO_SCREENSHOT_ON_FINISH).toLowerCase() === 'true' || env.AUTO_SCREENSHOT_ON_FINISH === true
+      );
+      const autoPill = $('#autostart-pill');
+      if (autoPill) {
+        const enabled = Boolean(
+          typeof data.autostart === 'object' && data.autostart !== null
+            ? data.autostart.enabled
+            : (data.autostart ?? data.autostart_enabled)
+        );
+        autoPill.textContent = enabled ? 'Автозапуск: ВКЛ' : 'Автозапуск: ВЫКЛ';
+        autoPill.classList.toggle('is-ok', enabled);
+      }
+    } catch (err) {
+      showToast(`Ошибка загрузки настроек: ${err.message}`, 'error');
+    }
+  }
+  async function loadLogs() {
+    const viewer = $('#log-viewer');
+    const lines = $('#log-lines-select')?.value || '120';
+    try {
+      const data = await apiGet(`/api/logs?lines=${encodeURIComponent(lines)}`);
+      const text = typeof data === 'string'
+        ? data
+        : (data.text ?? data.logs ?? data.content ?? (Array.isArray(data.lines) ? data.lines.join('\n') : ''));
+      viewer.textContent = text || 'Журнал пуст.';
+      viewer.scrollTop = viewer.scrollHeight;
+    } catch (err) {
+      viewer.textContent = `Ошибка загрузки журнала: ${err.message}`;
+    }
+  }
+  function bindEvents() {
+    document.addEventListener('click', async (e) => {
+      const bleBtn = e.target.closest('[data-ble-connect]');
+      if (bleBtn) {
+        const address = bleBtn.dataset.bleConnect;
+        const proto = $('#ble-protocol-select')?.value || 'auto';
+        bleBtn.disabled = true;
+        bleBtn.textContent = 'Подбор...';
+        try {
+          const res = await apiPost('/api/ble/connect', { address, protocol: proto });
+          showToast(`Подключено: ${res.device?.name || address} (${res.device?.protocol_label || 'OK'})`);
+          loadBleStatus();
+        } catch (err) {
+          showToast(`Ошибка подключения Bluetooth: ${err.message}`, 'error');
+        } finally {
+          bleBtn.disabled = false;
+        }
+        return;
+      }
+      const btn = e.target.closest('[data-api-post]');
+      if (!btn) return;
+      const endpoint = btn.dataset.apiPost;
+      const confirmMsg = btn.dataset.confirm;
+      if (confirmMsg && !window.confirm(confirmMsg)) return;
+      const payload = {};
+      if (endpoint.includes('/api/prank/') && endpoint.endsWith('/start')) {
+        const dur = Number($('#prank-duration-select')?.value || 20);
+        payload.duration = Math.max(5, Math.min(120, dur));
+      } else if (endpoint === '/api/security/lock_input') {
+        const dur = Number($('#security-duration-select')?.value || 30);
+        payload.duration = Math.max(5, Math.min(120, dur));
+      }
+      btn.classList.add('is-pressed');
+      try {
+        await apiPost(endpoint, payload);
+        if (payload.duration) {
+          showToast(`Запущено на ${payload.duration} сек (авто-откат)`);
+        } else {
+          showToast('Команда выполнена');
+        }
+        loadStatus();
+        if (endpoint.includes('/vpn/')) loadVpnStatus();
+      } catch (err) {
+        showToast(`Ошибка: ${err.message}`, 'error');
+      } finally {
+        setTimeout(() => btn.classList.remove('is-pressed'), 120);
+      }
+    });
+    $('#btn-refresh-all')?.addEventListener('click', () => {
+      loadStatus();
+      showToast('Телеметрия обновлена');
+    });
+    $('#btn-goto-logs')?.addEventListener('click', () => switchTab('settings'));
+    const runPanic = async () => {
+      try {
+        await apiPost('/api/panic', {});
+        showToast('Все эффекты и блокировки сброшены');
+        loadStatus();
+      } catch (err) {
+        showToast(`Ошибка сброса: ${err.message}`, 'error');
+      }
+    };
+    $('#btn-panic-main')?.addEventListener('click', runPanic);
+    $('#btn-panic-pranks')?.addEventListener('click', runPanic);
+    $('#btn-dash-screenshot')?.addEventListener('click', () => {
+      switchTab('system');
+      loadScreenshot();
+    });
+    $('#btn-dash-lights-off')?.addEventListener('click', async () => {
+      try {
+        await Promise.allSettled([
+          apiPost('/api/openrgb/off', {}),
+          apiPost('/api/light/power', { on: false }),
+        ]);
+        showToast('Вся подсветка ПК и стола выключена');
+        loadStatus();
+      } catch (err) {
+        showToast(`Ошибка выключения подсветки: ${err.message}`, 'error');
+      }
+    });
+    $('#btn-refresh-accounts')?.addEventListener('click', loadAccounts);
+    $('#btn-refresh-quotas')?.addEventListener('click', loadQuotas);
+    $('#btn-capture-account')?.addEventListener('click', async () => {
+      try {
+        await apiPost('/api/accounts/capture', {});
+        showToast('Текущий профиль сохранён');
+        loadAccounts();
+      } catch (err) {
+        showToast(`Ошибка захвата: ${err.message}`, 'error');
+      }
+    });
+    $('#switch-autorot')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      const next = !isSwitchChecked(btn);
+      setSwitchState(btn, next);
+      try {
+        await apiPost('/api/accounts/autorotate', { enabled: next });
+        showToast(next ? 'Авто-ротация включена' : 'Авто-ротация выключена');
+        loadStatus();
+      } catch (err) {
+        setSwitchState(btn, !next);
+        showToast(`Ошибка: ${err.message}`, 'error');
+      }
+    });
+    $('#switch-light-power')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      const next = !isSwitchChecked(btn);
+      setSwitchState(btn, next);
+      try {
+        await apiPost('/api/light/power', { on: next });
+        showToast(next ? 'Лента включена' : 'Лента выключена');
+        loadLightStatus();
+      } catch (err) {
+        setSwitchState(btn, !next);
+        showToast(`Ошибка: ${err.message}`, 'error');
+      }
+    });
+    $('#switch-light-ambilight')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      const next = !isSwitchChecked(btn);
+      setSwitchState(btn, next);
+      try {
+        await apiPost('/api/light/ambilight', { enabled: next });
+        showToast(next ? 'Ambilight включён' : 'Ambilight выключен');
+        loadLightStatus();
+      } catch (err) {
+        setSwitchState(btn, !next);
+        showToast(`Ошибка: ${err.message}`, 'error');
+      }
+    });
+    $$('[data-light-mode]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const mode = btn.dataset.lightMode;
+        try {
+          await apiPost('/api/light/mode', { mode });
+          showToast(`Режим: ${btn.textContent.trim()}`);
+          loadLightStatus();
+        } catch (err) {
+          showToast(`Ошибка: ${err.message}`, 'error');
+        }
+      });
+    });
+    $$('[data-light-preset]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const preset = btn.dataset.lightPreset;
+        try {
+          await apiPost('/api/light/preset', { preset });
+          showToast(`Пресет: ${btn.textContent.trim()}`);
+          loadLightStatus();
+        } catch (err) {
+          showToast(`Ошибка: ${err.message}`, 'error');
+        }
+      });
+    });
+    const rgbInput = $('#rgb-color-input');
+    rgbInput?.addEventListener('input', () => {
+      const { r, g, b } = hexToRgb(rgbInput.value);
+      $('#rgb-readout').textContent = `${r}, ${g}, ${b}`;
+    });
+    $('#btn-apply-rgb')?.addEventListener('click', async () => {
+      const rgb = hexToRgb(rgbInput.value);
+      try {
+        await apiPost('/api/light/color', rgb);
+        showToast(`Цвет ленты: ${rgb.r}, ${rgb.g}, ${rgb.b}`);
+      } catch (err) {
+        showToast(`Ошибка: ${err.message}`, 'error');
+      }
+    });
+    const openRgbInput = $('#openrgb-color-input');
+    openRgbInput?.addEventListener('input', () => {
+      const { r, g, b } = hexToRgb(openRgbInput.value);
+      $('#openrgb-rgb-readout').textContent = `${r}, ${g}, ${b}`;
+    });
+    $('#btn-openrgb-color')?.addEventListener('click', async () => {
+      const rgb = hexToRgb(openRgbInput.value);
+      try {
+        await apiPost('/api/openrgb/color', rgb);
+        showToast(`OpenRGB цвет: ${rgb.r}, ${rgb.g}, ${rgb.b}`);
+      } catch (err) {
+        showToast(`Ошибка OpenRGB: ${err.message}`, 'error');
+      }
+    });
+    $('#btn-openrgb-off')?.addEventListener('click', async () => {
+      try {
+        await apiPost('/api/openrgb/off', {});
+        showToast('Подсветка ПК (OpenRGB) выключена');
+        loadOpenRgbStatus();
+      } catch (err) {
+        showToast(`Ошибка OpenRGB: ${err.message}`, 'error');
+      }
+    });
+    $('#switch-openrgb-auto-off')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      const next = !isSwitchChecked(btn);
+      setSwitchState(btn, next);
+      try {
+        await apiPost('/api/openrgb/auto_off', { enabled: next });
+        showToast(next ? 'Автоотключение OpenRGB включено' : 'Автоотключение OpenRGB выключено');
+      } catch (err) {
+        setSwitchState(btn, !next);
+        showToast(`Ошибка: ${err.message}`, 'error');
+      }
+    });
+    $('#btn-openrgb-install')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      const prev = btn.textContent;
+      btn.textContent = 'Скачивание OpenRGB...';
+      try {
+        const res = await apiPost('/api/openrgb/install', {});
+        showToast(res.message || 'OpenRGB установлен и запущен');
+        loadOpenRgbStatus();
+      } catch (err) {
+        showToast(`Не удалось установить OpenRGB: ${err.message}`, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = prev;
+      }
+    });
+    $('#btn-openrgb-start')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        const res = await apiPost('/api/openrgb/start_server', {});
+        showToast(res.message || 'SDK-сервер OpenRGB запущен');
+        loadOpenRgbStatus();
+      } catch (err) {
+        showToast(`Ошибка запуска OpenRGB: ${err.message}`, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    const bleColorInput = $('#ble-color-input');
+    bleColorInput?.addEventListener('input', () => {
+      const { r, g, b } = hexToRgb(bleColorInput.value);
+      $('#ble-rgb-readout').textContent = `${r}, ${g}, ${b}`;
+    });
+    $('#btn-ble-scan')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      const prev = btn.textContent;
+      btn.textContent = 'Поиск Bluetooth...';
+      try {
+        const res = await apiPost('/api/ble/scan', { timeout: 5 });
+        renderBleDevices(res.devices || []);
+        showToast(`Найдено Bluetooth-устройств: ${res.count || 0}`);
+      } catch (err) {
+        showToast(`Ошибка сканирования Bluetooth: ${err.message}`, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = prev;
+      }
+    });
+    $('#btn-ble-on')?.addEventListener('click', async () => {
+      const protocol = $('#ble-protocol-select')?.value;
+      try {
+        await apiPost('/api/ble/power', { on: true, protocol });
+        showToast('Bluetooth-лента включена');
+      } catch (err) {
+        showToast(`Ошибка BLE: ${err.message}`, 'error');
+      }
+    });
+    $('#btn-ble-off')?.addEventListener('click', async () => {
+      const protocol = $('#ble-protocol-select')?.value;
+      try {
+        await apiPost('/api/ble/power', { on: false, protocol });
+        showToast('Bluetooth-лента выключена');
+      } catch (err) {
+        showToast(`Ошибка BLE: ${err.message}`, 'error');
+      }
+    });
+    $('#btn-ble-color')?.addEventListener('click', async () => {
+      const rgb = hexToRgb(bleColorInput.value);
+      const protocol = $('#ble-protocol-select')?.value;
+      try {
+        await apiPost('/api/ble/color', { ...rgb, protocol });
+        showToast(`BLE цвет: ${rgb.r}, ${rgb.g}, ${rgb.b}`);
+      } catch (err) {
+        showToast(`Ошибка цвета BLE: ${err.message}`, 'error');
+      }
+    });
+    $('#btn-refresh-screenshot')?.addEventListener('click', loadScreenshot);
+    $('#btn-refresh-vpn')?.addEventListener('click', loadVpnStatus);
+    $('#switch-auto-screenshot')?.addEventListener('click', (e) => {
+      const btn = e.currentTarget;
+      const next = !isSwitchChecked(btn);
+      setSwitchState(btn, next);
+      clearInterval(state.autoScreenshotTimer);
+      if (next) {
+        loadScreenshot();
+        state.autoScreenshotTimer = setInterval(loadScreenshot, 5000);
+      }
+    });
+    const confirmBar = $('#power-confirm-bar');
+    const confirmText = $('#power-confirm-text');
+    $('#btn-ask-reboot')?.addEventListener('click', () => {
+      state.pendingPowerAction = '/api/power/reboot';
+      confirmText.textContent = 'Перезагрузить компьютер?';
+      confirmBar.hidden = false;
+    });
+    $('#btn-ask-shutdown')?.addEventListener('click', () => {
+      state.pendingPowerAction = '/api/power/shutdown';
+      confirmText.textContent = 'Выключить компьютер?';
+      confirmBar.hidden = false;
+    });
+    $('#btn-power-confirm-no')?.addEventListener('click', () => {
+      state.pendingPowerAction = null;
+      confirmBar.hidden = true;
+    });
+    $('#btn-power-confirm-yes')?.addEventListener('click', async () => {
+      if (!state.pendingPowerAction) return;
+      const endpoint = state.pendingPowerAction;
+      confirmBar.hidden = true;
+      state.pendingPowerAction = null;
+      try {
+        await apiPost(endpoint, {});
+        showToast('Команда питания отправлена');
+      } catch (err) {
+        showToast(`Ошибка: ${err.message}`, 'error');
+      }
+    });
+    $('#btn-auto-bypass')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      const report = $('#auto-bypass-report');
+      btn.disabled = true;
+      const prev = btn.textContent;
+      btn.textContent = 'Скачивание и проверка...';
+      if (report) report.textContent = 'Выполняю авто-настройку обхода...';
+      try {
+        const res = await apiPost('/api/bypass/auto_setup', {});
+        showToast(res.summary || 'Авто-настройка обхода завершена');
+        if (report) {
+          report.innerHTML = (res.steps || []).map((s) => `• ${escapeHtml(s)}`).join('<br>');
+        }
+        loadSettings();
+      } catch (err) {
+        showToast(`Ошибка авто-настройки: ${err.message}`, 'error');
+        if (report) report.textContent = `Ошибка: ${err.message}`;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = prev;
+      }
+    });
+    $('#switch-updater-auto')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      const next = !isSwitchChecked(btn);
+      setSwitchState(btn, next);
+      try {
+        await apiPost('/api/updater/auto_check', { enabled: next });
+        showToast(next ? 'Автопроверка обновлений включена' : 'Автопроверка обновлений выключена');
+      } catch (err) {
+        setSwitchState(btn, !next);
+        showToast(`Ошибка: ${err.message}`, 'error');
+      }
+    });
+    $('#btn-check-update')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      const statusEl = $('#updater-status-text');
+      const applyBtn = $('#btn-apply-update');
+      const verSel = $('#updater-version-select');
+      const repo = $('#updater-repo-input')?.value?.trim() || '';
+      btn.disabled = true;
+      if (statusEl) statusEl.textContent = 'Загрузка списка релизов с GitHub...';
+      try {
+        const res = await apiPost('/api/updater/check', { repo });
+        const relsRes = await apiGet(`/api/updater/releases?repo=${encodeURIComponent(repo)}`);
+        const releases = relsRes.releases || [];
+        if (verSel && releases.length > 0) {
+          verSel.innerHTML = '';
+          releases.forEach((rel) => {
+            const opt = document.createElement('option');
+            opt.value = rel.tag_name;
+            const isCur = rel.version === res.current_version;
+            opt.textContent = `${rel.tag_name}${isCur ? ' (текущая)' : ''}`;
+            verSel.appendChild(opt);
+          });
+          verSel.hidden = false;
+          if (applyBtn) {
+            applyBtn.hidden = false;
+            applyBtn.textContent = 'Установить выбранную версию';
+          }
+        } else if (verSel) {
+          verSel.hidden = true;
+        }
+        if (!res.success && releases.length === 0) {
+          if (statusEl) statusEl.textContent = res.error || 'Релизы не найдены';
+          if (applyBtn) applyBtn.hidden = true;
+          showToast(res.error || 'Ошибка проверки обновлений', 'error');
+          return;
+        }
+        if (res.update_available) {
+          if (statusEl) statusEl.textContent = `Доступна новая версия v${res.latest_version} (текущая v${res.current_version}). Доступно релизов: ${releases.length}.`;
+          showToast(`Найдено обновление: v${res.latest_version}`);
+        } else {
+          if (statusEl) statusEl.textContent = `Установлена актуальная версия v${res.current_version}. Можно выбрать любую версию из списка (${releases.length}) для переустановки или отката.`;
+          showToast('Список версий загружен');
+        }
+      } catch (err) {
+        if (statusEl) statusEl.textContent = `Ошибка: ${err.message}`;
+        showToast(`Ошибка проверки обновлений: ${err.message}`, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    $('#btn-apply-update')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      const statusEl = $('#updater-status-text');
+      const repo = $('#updater-repo-input')?.value?.trim() || '';
+      const tagName = $('#updater-version-select')?.value || '';
+      btn.disabled = true;
+      btn.textContent = 'Скачивание версии...';
+      try {
+        const res = await apiPost('/api/updater/apply', { repo, tag_name: tagName });
+        if (res.success) {
+          if (statusEl) statusEl.textContent = res.message || 'Установка запущена!';
+          showToast(res.message || 'Установка запущена');
+        } else {
+          if (statusEl) statusEl.textContent = res.error || 'Ошибка обновления';
+          showToast(res.error || 'Ошибка обновления', 'error');
+        }
+      } catch (err) {
+        showToast(`Ошибка обновления: ${err.message}`, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Установить выбранную версию';
+      }
+    });
+    $('#input-api-base').value = state.apiBase;
+    $('#footer-api-url').textContent = state.apiBase;
+    $('#btn-save-api-base')?.addEventListener('click', () => {
+      const raw = $('#input-api-base').value.trim().replace(/\/+$/, '');
+      if (!raw) return;
+      state.apiBase = raw;
+      localStorage.setItem(STORAGE_API_KEY, raw);
+      $('#footer-api-url').textContent = raw;
+      showToast(`API URL сохранён: ${raw}`);
+      loadStatus();
+    });
+    $('#switch-env-autoshot')?.addEventListener('click', (e) => {
+      setSwitchState(e.currentTarget, !isSwitchChecked(e.currentTarget));
+    });
+    $('#env-settings-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const payload = {
+        DEFAULT_WORKSPACE: $('#env-workspace').value.trim(),
+        STEP_POLL_INTERVAL: $('#env-poll').value.trim(),
+        WEBAPP_PORT: $('#env-port').value.trim(),
+        AUTO_SCREENSHOT_ON_FINISH: isSwitchChecked($('#switch-env-autoshot')),
+        AMNEZIA_EXE_PATH: $('#env-amnezia').value.trim(),
+        VPN_INTERFACE_KEYWORDS: $('#env-vpn-kw').value.trim(),
+        TELEGRAM_BYPASS_MODE: $('#env-bypass-mode') ? $('#env-bypass-mode').value : 'auto',
+        TELEGRAM_API_BASE: $('#env-api-base') ? $('#env-api-base').value.trim() : '',
+        TELEGRAM_PROXY_URL: $('#env-proxy-url') ? $('#env-proxy-url').value.trim() : '',
+        BYEDPI_ARGS: $('#env-byedpi-args') ? $('#env-byedpi-args').value.trim() : '',
+      };
+      const token = $('#env-token').value.trim();
+      const admins = $('#env-admins').value.trim();
+      if (token) payload.TELEGRAM_BOT_TOKEN = token;
+      if (admins) payload.ADMIN_USER_IDS = admins;
+      try {
+        await apiPost('/api/settings', payload);
+        $('#env-token').value = '';
+        showToast('Настройки .env сохранены');
+      } catch (err) {
+        showToast(`Ошибка сохранения: ${err.message}`, 'error');
+      }
+    });
+    $('#btn-refresh-logs')?.addEventListener('click', loadLogs);
+    $('#log-lines-select')?.addEventListener('change', loadLogs);
+    $('#btn-probe-bypass')?.addEventListener('click', async () => {
+      const box = $('#bypass-probe-results');
+      if (box) box.innerHTML = '<span>Проверка каналов обхода...</span>';
+      try {
+        const res = await apiPost('/api/bypass/probe', {
+          mode: $('#env-bypass-mode') ? $('#env-bypass-mode').value : 'auto',
+          api_base: $('#env-api-base') ? $('#env-api-base').value.trim() || null : null,
+          proxy_url: $('#env-proxy-url') ? $('#env-proxy-url').value.trim() || null : null,
+        });
+        if (box && Array.isArray(res.results)) {
+          box.innerHTML = '';
+          res.results.forEach((r) => {
+            const row = document.createElement('div');
+            row.className = 'recessed-box';
+            row.style.padding = '6px 10px';
+            const badge = r.ok ? `OK (${r.latency_ms} мс)` : `ERR: ${r.error || 'таймаут'}`;
+            row.textContent = `${r.label}: ${badge}`;
+            box.appendChild(row);
+          });
+        }
+      } catch (err) {
+        if (box) box.textContent = `Ошибка проверки: ${err.message}`;
+      }
+    });
+    $('#switch-auto-logs')?.addEventListener('click', (e) => {
+      const btn = e.currentTarget;
+      const next = !isSwitchChecked(btn);
+      setSwitchState(btn, next);
+      clearInterval(state.autoLogsTimer);
+      if (next) {
+        loadLogs();
+        state.autoLogsTimer = setInterval(loadLogs, 4000);
+      }
+    });
+    let appsSearchTimer = null;
+    $('#btn-refresh-apps')?.addEventListener('click', () => loadApps(true));
+    $('#btn-launch-app')?.addEventListener('click', () => {
+      const target = ($('#app-launch-input')?.value || '').trim();
+      if (target) launchAppTarget(target);
+    });
+    $('#app-launch-input')?.addEventListener('input', () => {
+      clearTimeout(appsSearchTimer);
+      appsSearchTimer = setTimeout(() => loadApps(false), 220);
+    });
+    $('#app-launch-input')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const target = ($('#app-launch-input')?.value || '').trim();
+        if (target) launchAppTarget(target);
+      }
+    });
+  }
+  async function loadApps(refresh = false) {
+    const coreEl = $('#core-tools-grid');
+    const listEl = $('#apps-list');
+    const query = ($('#app-launch-input')?.value || '').trim();
+    try {
+      const data = await apiGet(`/api/apps?q=${encodeURIComponent(query)}&refresh=${refresh ? 1 : 0}`);
+      if (coreEl && data.core) {
+        coreEl.innerHTML = '';
+        ['antigravity', 'opencode', 'openrgb'].forEach((k) => {
+          const item = data.core[k];
+          if (!item) return;
+          const box = document.createElement('div');
+          box.className = 'recessed-box';
+          const statusLabel = item.installed ? (item.running ? 'Запущен' : 'Найден') : 'Не найден';
+          const pathText = item.path || '—';
+          box.innerHTML = `
+            <div class="recessed-label">${item.name} · <span class="mono">${statusLabel}</span></div>
+            <div class="recessed-value mono" style="font-size:12px;overflow-wrap:anywhere;margin:4px 0 8px;"></div>
+          `;
+          box.querySelector('.recessed-value').textContent = pathText;
+          if (item.path) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'keycap-btn';
+            btn.textContent = 'Запустить';
+            btn.addEventListener('click', () => launchAppTarget(item.path));
+            box.appendChild(btn);
+          }
+          coreEl.appendChild(box);
+        });
+      }
+      if (listEl && Array.isArray(data.apps)) {
+        listEl.innerHTML = '';
+        data.apps.forEach((app) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'keycap-btn';
+          btn.style.justifyContent = 'flex-start';
+          btn.style.textAlign = 'left';
+          btn.style.overflow = 'hidden';
+          btn.style.textOverflow = 'ellipsis';
+          btn.style.whiteSpace = 'nowrap';
+          btn.title = app.path;
+          btn.textContent = app.name;
+          btn.addEventListener('click', () => launchAppTarget(app.path));
+          listEl.appendChild(btn);
+        });
+      }
+    } catch (err) {
+      if (coreEl) coreEl.innerHTML = `<div class="recessed-box"><div class="recessed-value mono">Ошибка поиска: ${err.message}</div></div>`;
+    }
+  }
+  async function launchAppTarget(target) {
+    try {
+      const res = await apiPost('/api/apps/launch', { target });
+      showToast(res.message || `Запущено: ${res.name || target}`);
+    } catch (err) {
+      showToast(`Ошибка запуска: ${err.message}`, 'error');
+    }
+  }
+  function initWindowControls() {
+    const winControls = $('#win-controls');
+    const sendWin = (cmd) => {
+      if (window.ipc && typeof window.ipc.postMessage === 'function') {
+        window.ipc.postMessage(cmd);
+      }
+    };
+    if (!window.ipc && winControls) {
+      winControls.style.display = 'none';
+    }
+    $('#win-min')?.addEventListener('click', () => sendWin('win_min'));
+    $('#win-max')?.addEventListener('click', () => sendWin('win_max'));
+    $('#win-close')?.addEventListener('click', () => sendWin('win_close'));
+    document.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      if (e.target.closest('button, a, input, select, textarea, .tablist, .status-pill')) return;
+      if (e.clientY <= 48 || e.target.closest('.site-header, .app-header')) {
+        sendWin('win_drag');
+      }
+    });
+    const header = $('.site-header') || $('.app-header');
+    if (header) {
+      header.addEventListener('dblclick', (e) => {
+        if (e.target.closest('button, a, input, select, textarea, .tablist, .status-pill')) return;
+        sendWin('win_max');
+      });
+    }
+  }
+  function init() {
+    initTheme();
+    initTabs();
+    initWindowControls();
+    initCursorSpotlight();
+    initMagneticCtas();
+    initScrollReveals();
+    bindEvents();
+    loadStatus();
+    state.statusTimer = setInterval(loadStatus, 3000);
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
