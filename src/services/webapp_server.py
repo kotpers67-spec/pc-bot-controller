@@ -1251,39 +1251,33 @@ class WebAppServer:
             "results": results,
         })
     async def handle_updater_status(self, request: web.Request) -> web.Response:
-        from src.services.updater_service import get_current_version, _read_repo_from_env, is_auto_update_enabled
+        from src.services.updater_service import get_current_version, FIXED_GITHUB_REPO, is_auto_update_enabled
         return web.json_response({
             "success": True,
             "current_version": get_current_version(),
-            "repo": _read_repo_from_env(),
+            "repo": FIXED_GITHUB_REPO,
             "auto_check": is_auto_update_enabled(),
         })
     async def handle_updater_releases(self, request: web.Request) -> web.Response:
-        from src.services.updater_service import list_releases
-        repo = request.query.get("repo", "").strip() or None
-        res = await asyncio.to_thread(list_releases, repo)
+        from src.services.updater_service import list_releases, FIXED_GITHUB_REPO
+        res = await asyncio.to_thread(list_releases, FIXED_GITHUB_REPO)
         return web.json_response(res)
     async def handle_updater_auto_check(self, request: web.Request) -> web.Response:
+        from src.services.updater_service import set_auto_update_enabled
         data = await self._read_json(request)
         enabled = bool(data.get("enabled", True)) if isinstance(data, dict) else True
+        set_auto_update_enabled(enabled)
         _update_env_file(_ENV_PATH, {"AUTO_UPDATE_CHECK": "true" if enabled else "false"})
         return web.json_response({"success": True, "auto_check": enabled})
     async def handle_updater_check(self, request: web.Request) -> web.Response:
-        from src.services.updater_service import check_for_updates
-        data = await self._read_json(request)
-        repo = str(data.get("repo", "")).strip() if isinstance(data, dict) else ""
-        if repo:
-            _update_env_file(_ENV_PATH, {"GITHUB_REPO": repo})
-        res = await asyncio.to_thread(check_for_updates, repo or None)
+        from src.services.updater_service import check_for_updates, FIXED_GITHUB_REPO
+        res = await asyncio.to_thread(check_for_updates, FIXED_GITHUB_REPO)
         return web.json_response(res)
     async def handle_updater_apply(self, request: web.Request) -> web.Response:
-        from src.services.updater_service import apply_update
+        from src.services.updater_service import apply_update, FIXED_GITHUB_REPO
         data = await self._read_json(request)
-        repo = str(data.get("repo", "")).strip() if isinstance(data, dict) else ""
         tag_name = str(data.get("tag_name", "")).strip() if isinstance(data, dict) else ""
-        if repo:
-            _update_env_file(_ENV_PATH, {"GITHUB_REPO": repo})
-        res = await asyncio.to_thread(apply_update, repo or None, tag_name or None)
+        res = await asyncio.to_thread(apply_update, FIXED_GITHUB_REPO, tag_name or None)
         return web.json_response(res)
     async def start(self):
         self.runner = web.AppRunner(self.app)

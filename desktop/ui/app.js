@@ -18,8 +18,13 @@
   function showToast(message, kind = 'ok') {
     const region = $('#toast-region');
     if (!region) return;
+    const existing = Array.from(region.children).find(
+      (c) => c.dataset.msg === message && c.classList.contains(`is-${kind}`)
+    );
+    if (existing) return;
     const el = document.createElement('div');
     el.className = `toast is-${kind}`;
+    el.dataset.msg = message;
     el.textContent = message;
     region.appendChild(el);
     setTimeout(() => {
@@ -33,13 +38,22 @@
     return `${state.apiBase}${path.startsWith('/') ? path : `/${path}`}`;
   }
   async function apiRequest(path, options = {}) {
-    const res = await fetch(apiUrl(path), {
-      headers: {
-        'Content-Type': 'application/json',
-        ...(options.headers || {}),
-      },
-      ...options,
-    });
+    let res;
+    try {
+      res = await fetch(apiUrl(path), {
+        headers: {
+          'Content-Type': 'application/json',
+          ...(options.headers || {}),
+        },
+        ...options,
+      });
+    } catch (netErr) {
+      const raw = String(netErr?.message || netErr || '');
+      if (/failed to fetch|networkerror|load failed|fetch/i.test(raw)) {
+        throw new Error('Нет связи с локальным сервером бота (127.0.0.1:8090). Бот запущен или перезапускается.');
+      }
+      throw new Error(`Сетевая ошибка: ${raw}`);
+    }
     const contentType = res.headers.get('content-type') || '';
     if (!res.ok) {
       let errMsg = `HTTP ${res.status}`;
@@ -269,11 +283,11 @@
       const disk = Number(data.disk ?? 0);
       animateValue($('#val-cpu'), cpu, '%');
       state.hasAnimatedMetrics = true;
-      $('#bar-cpu').style.transform = `scaleX(${Math.min(1, Math.max(0, cpu / 100))})`;
+      $('#bar-cpu').style.width = `${Math.min(100, Math.max(0, cpu))}%`;
       $('#val-ram').textContent = `${Math.round(ram)}% · ${data.ram_used_gb ?? '—'} / ${data.ram_total_gb ?? '—'} ГБ`;
-      $('#bar-ram').style.transform = `scaleX(${Math.min(1, Math.max(0, ram / 100))})`;
+      $('#bar-ram').style.width = `${Math.min(100, Math.max(0, ram))}%`;
       $('#val-disk').textContent = `${Math.round(disk)}% · ${data.disk_free_gb ?? '—'} ГБ свободно`;
-      $('#bar-disk').style.transform = `scaleX(${Math.min(1, Math.max(0, disk / 100))})`;
+      $('#bar-disk').style.width = `${Math.min(100, Math.max(0, disk))}%`;
       $('#telemetry-updated').textContent = new Date().toLocaleTimeString('ru-RU');
       const ag = data.antigravity || {};
       const agPill = $('#ag-state-pill');
@@ -368,7 +382,7 @@
           <span class="metric-value mono">${Math.round(pct)}%</span>
         </div>
         <div class="meter-track">
-          <div class="meter-fill ${cls}" style="transform: scaleX(${pct / 100})"></div>
+          <div class="meter-fill ${cls}" style="width: ${pct}%"></div>
         </div>
       </div>
     `;
@@ -600,10 +614,8 @@
     try {
       const data = await apiGet('/api/updater/status');
       const pill = $('#updater-version-pill');
-      const repoInput = $('#updater-repo-input');
       const sw = $('#switch-updater-auto');
       if (pill && data.current_version) pill.textContent = `Версия: v${data.current_version}`;
-      if (repoInput && data.repo && !repoInput.value) repoInput.value = data.repo;
       if (sw && typeof data.auto_check === 'boolean') setSwitchState(sw, data.auto_check);
     } catch {
     }
@@ -687,6 +699,7 @@
         payload.duration = Math.max(5, Math.min(120, dur));
       }
       btn.classList.add('is-pressed');
+      btn.disabled = true;
       try {
         await apiPost(endpoint, payload);
         if (payload.duration) {
@@ -699,7 +712,8 @@
       } catch (err) {
         showToast(`Ошибка: ${err.message}`, 'error');
       } finally {
-        setTimeout(() => btn.classList.remove('is-pressed'), 120);
+        btn.classList.remove('is-pressed');
+        btn.disabled = false;
       }
     });
     $('#btn-refresh-all')?.addEventListener('click', () => {
@@ -1014,12 +1028,12 @@
       const statusEl = $('#updater-status-text');
       const applyBtn = $('#btn-apply-update');
       const verSel = $('#updater-version-select');
-      const repo = $('#updater-repo-input')?.value?.trim() || '';
+      btn.classList.add('is-pressed');
       btn.disabled = true;
       if (statusEl) statusEl.textContent = 'Загрузка списка релизов с GitHub...';
       try {
-        const res = await apiPost('/api/updater/check', { repo });
-        const relsRes = await apiGet(`/api/updater/releases?repo=${encodeURIComponent(repo)}`);
+        const res = await apiPost('/api/updater/check', {});
+        const relsRes = await apiGet('/api/updater/releases');
         const releases = relsRes.releases || [];
         if (verSel && releases.length > 0) {
           verSel.innerHTML = '';
@@ -1055,18 +1069,19 @@
         if (statusEl) statusEl.textContent = `Ошибка: ${err.message}`;
         showToast(`Ошибка проверки обновлений: ${err.message}`, 'error');
       } finally {
+        btn.classList.remove('is-pressed');
         btn.disabled = false;
       }
     });
     $('#btn-apply-update')?.addEventListener('click', async (e) => {
       const btn = e.currentTarget;
       const statusEl = $('#updater-status-text');
-      const repo = $('#updater-repo-input')?.value?.trim() || '';
       const tagName = $('#updater-version-select')?.value || '';
+      btn.classList.add('is-pressed');
       btn.disabled = true;
       btn.textContent = 'Скачивание версии...';
       try {
-        const res = await apiPost('/api/updater/apply', { repo, tag_name: tagName });
+        const res = await apiPost('/api/updater/apply', { tag_name: tagName });
         if (res.success) {
           if (statusEl) statusEl.textContent = res.message || 'Установка запущена!';
           showToast(res.message || 'Установка запущена');
@@ -1077,6 +1092,7 @@
       } catch (err) {
         showToast(`Ошибка обновления: ${err.message}`, 'error');
       } finally {
+        btn.classList.remove('is-pressed');
         btn.disabled = false;
         btn.textContent = 'Установить выбранную версию';
       }

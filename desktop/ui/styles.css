@@ -1,5 +1,6 @@
 :root,
 [data-theme="dark"] {
+  color-scheme: dark;
   --bg-base: #121316;
   --bg-raised: #181a1f;
   --bg-recessed: #0d0e11;
@@ -25,6 +26,7 @@
   --radius-pill: 999px;
 }
 [data-theme="light"] {
+  color-scheme: light;
   --bg-base: #e9ecf0;
   --bg-raised: #f2f4f7;
   --bg-recessed: #dde1e7;
@@ -69,7 +71,25 @@ body {
   line-height: 1.6;
   overflow-x: hidden;
   border-radius: 26px;
+  user-select: none;
+  -webkit-user-select: none;
   -webkit-font-smoothing: antialiased;
+}
+input,
+textarea,
+pre,
+code,
+.log-viewer {
+  user-select: text;
+  -webkit-user-select: text;
+}
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
 }
 .mono {
   font-family: 'JetBrains Mono', monospace;
@@ -679,20 +699,19 @@ body {
   color: var(--fg-primary);
 }
 .meter-track {
-  height: 12px;
-  border-radius: var(--radius-pill);
+  height: 14px;
+  border-radius: 999px;
   background: var(--bg-recessed);
   box-shadow: inset 3px 3px 6px var(--shadow-dark), inset -2px -2px 5px var(--shadow-light);
   overflow: hidden;
   padding: 2px;
 }
 .meter-fill {
-  width: 100%;
+  width: 0%;
   height: 100%;
-  border-radius: var(--radius-pill);
+  border-radius: 999px;
   background: var(--accent);
-  transform-origin: left center;
-  transition: transform 0.5s var(--ease-out-expo);
+  transition: width 0.5s var(--ease-out-expo);
 }
 .meter-fill.accent-info { background: var(--accent-info); }
 .meter-fill.accent-warm { background: var(--accent-warm); }
@@ -972,7 +991,9 @@ body {
   gap: 8px;
 }
 .recessed-input,
-.recessed-select {
+.recessed-select,
+.field-input,
+select {
   width: 100%;
   min-height: 44px;
   padding: 10px 14px;
@@ -981,10 +1002,18 @@ body {
   border: 1px solid var(--hairline);
   box-shadow: inset 4px 4px 10px var(--shadow-dark), inset -3px -3px 8px var(--shadow-light);
   color: var(--fg-primary);
+  font-family: inherit;
   font-size: 0.875rem;
+  outline: none;
 }
-.recessed-select {
+.recessed-select,
+select.field-input {
   width: auto;
+  cursor: pointer;
+}
+select option {
+  background: var(--bg-raised);
+  color: var(--fg-primary);
 }
 .log-card {
   min-height: 540px;

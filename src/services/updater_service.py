@@ -12,8 +12,9 @@ from typing import Any, Dict, Optional, Tuple
 import urllib.error
 import urllib.request
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+_STATE_FILE = _PROJECT_ROOT / "data" / "bot_state.json"
 APP_VERSION = "1.1.0"
-DEFAULT_GITHUB_REPO = os.getenv("GITHUB_REPO", "").strip() or "kotpers67-spec/pc-bot-controller"
+FIXED_GITHUB_REPO = "kotpers67-spec/pc-bot-controller"
 def get_current_version() -> str:
     pyproject = _PROJECT_ROOT / "pyproject.toml"
     if pyproject.is_file():
@@ -29,17 +30,7 @@ def _parse_ver(v: str) -> Tuple[int, ...]:
     nums = re.findall(r"\d+", v or "")
     return tuple(int(x) for x in nums[:4]) if nums else (0,)
 def _read_repo_from_env() -> str:
-    env_file = _PROJECT_ROOT / ".env"
-    if env_file.is_file():
-        try:
-            for ln in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
-                if ln.strip().startswith("GITHUB_REPO="):
-                    val = ln.split("=", 1)[1].strip().strip('"').strip("'")
-                    if val:
-                        return val
-        except Exception:
-            pass
-    return os.getenv("GITHUB_REPO", "").strip() or DEFAULT_GITHUB_REPO
+    return FIXED_GITHUB_REPO
 def check_for_updates(repo: Optional[str] = None) -> Dict[str, Any]:
     current = get_current_version()
     target_repo = (repo or _read_repo_from_env()).strip().strip("/")
@@ -116,6 +107,13 @@ def check_for_updates(repo: Optional[str] = None) -> Dict[str, Any]:
         "zip_url": zip_url,
     }
 def is_auto_update_enabled() -> bool:
+    if _STATE_FILE.is_file():
+        try:
+            data = json.loads(_STATE_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and "auto_update_check" in data:
+                return bool(data["auto_update_check"])
+        except Exception:
+            pass
     env_file = _PROJECT_ROOT / ".env"
     if env_file.is_file():
         try:
@@ -126,6 +124,21 @@ def is_auto_update_enabled() -> bool:
         except Exception:
             pass
     return True
+def set_auto_update_enabled(enabled: bool) -> bool:
+    _STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    state: Dict[str, Any] = {}
+    if _STATE_FILE.is_file():
+        try:
+            loaded = json.loads(_STATE_FILE.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                state = loaded
+        except Exception:
+            pass
+    state["auto_update_check"] = bool(enabled)
+    tmp = _STATE_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(_STATE_FILE)
+    return bool(enabled)
 def list_releases(repo: Optional[str] = None) -> Dict[str, Any]:
     current = get_current_version()
     target_repo = (repo or _read_repo_from_env()).strip().strip("/")

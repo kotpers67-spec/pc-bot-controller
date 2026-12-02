@@ -57,6 +57,8 @@ class QuotaWatchdog:
         self._baseline_seeded: bool = False
         self._last_rotation_time: float = 0.0
         self._last_manual_alert_time: float = 0.0
+        self._rotation_timestamps: List[float] = []
+        self._exhausted_pause_until: float = 0.0
         self._seen_quota_step_keys: Set[str] = set()
         self._recently_resumed: Dict[str, float] = {}
         self._lock = asyncio.Lock()
@@ -235,6 +237,8 @@ class QuotaWatchdog:
     ) -> Tuple[Optional[AccountInfo], List[str]]:
         async with self._lock:
             now = time.monotonic()
+            if now < self._exhausted_pause_until:
+                return None, []
             if (now - self._last_rotation_time) < self.rotation_debounce_sec:
                 return None, []
             working_ids = await self.snapshot_working_cascades(extra_ids=extra_cascade_ids)
@@ -248,18 +252,37 @@ class QuotaWatchdog:
                     )
                     await self._safe_notify(msg)
                 return None, []
+            self._rotation_timestamps = [ts for ts in self._rotation_timestamps if (now - ts) < 600.0]
+            try:
+                total_accounts = len(self.account_manager.list_accounts())
+            except Exception:
+                total_accounts = 0
+            max_rotations_in_window = max(2, total_accounts)
+            if len(self._rotation_timestamps) >= max_rotations_in_window:
+                self._exhausted_pause_until = now + 900.0
+                logger.warning("All %d accounts exhausted in <10m; pausing auto-rotation for 15 minutes.", total_accounts)
+                if (now - self._last_manual_alert_time) >= 120.0 and self.notify_admins:
+                    self._last_manual_alert_time = now
+                    msg = (
+                        "🛑 *Авто-ротация приостановлена на 15 минут!*\n\n"
+                        "Лимиты закончились на всех аккаунтах — защита от бесконечного переключения сработала."
+                    )
+                    await self._safe_notify(msg)
+                return None, []
             logger.warning("Quota exhaustion (%s). Rotating account; working chats=%d", reason, len(working_ids))
             next_acc = await self.account_manager.rotate_next(cooldown_minutes=60)
             self._last_rotation_time = time.monotonic()
             if not next_acc:
+                self._exhausted_pause_until = now + 300.0
                 if (now - self._last_manual_alert_time) >= 120.0 and self.notify_admins:
                     self._last_manual_alert_time = now
                     msg = (
                         "⚠️ *Все аккаунты исчерпали квоты или в кулдауне!*\n\n"
-                        "Авто-ротация не нашла свободный резервный аккаунт."
+                        "Авто-ротация приостановлена на 5 минут, чтобы избежать зацикливания."
                     )
                     await self._safe_notify(msg)
                 return None, []
+            self._rotation_timestamps.append(self._last_rotation_time)
             resumed_ids, failed_ids = await self.resume_cascades(working_ids)
             if self.notify_admins:
                 chats_note = (
