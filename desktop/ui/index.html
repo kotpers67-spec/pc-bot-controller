@@ -349,21 +349,29 @@
           </div>
           <div class="divider-line"></div>
           <div class="rgb-picker-box">
+            <span class="recessed-label">Источник управления (по умолчанию)</span>
+            <select id="light-backend-select" class="field-input" style="width:100%;" title="Выберите, чем управлять эффектами: ESP32 по проводу или Bluetooth-лентой ПК">
+              <option value="esp32">ESP32 по проводу (COM3 / USB)</option>
+              <option value="ble">Bluetooth LE (встроенный Bluetooth ПК)</option>
+            </select>
+          </div>
+          <div class="rgb-picker-box">
             <span class="recessed-label">Кастомизация цветов эффектов</span>
-            <select id="effect-custom-select" class="field-input" style="width:100%;" title="Выберите эффект, для которого хотите настроить цвета, скорость и яркость">
-              <option value="BREATHE">Дыхание</option>
-              <option value="RAINBOW">Радуга</option>
-              <option value="LOAD">Нагрузка ПК</option>
-              <option value="FIRE">Камин</option>
-              <option value="AUDIO">Светомузыка</option>
-              <option value="AMBILIGHT">Ambilight</option>
+            <select id="effect-custom-select" class="field-input" style="width:100%;" title="Выберите эффект (для Светомузыки цвета не настраиваются)">
+              <option value="BREATHE">Дыхание (свой цвет)</option>
+              <option value="PULSE">Плавный перелив (2 цвета)</option>
+              <option value="STATIC">Статический цвет с яркостью</option>
+              <option value="RAINBOW">Радуга (ESP32)</option>
+              <option value="LOAD">Нагрузка ПК (ESP32)</option>
+              <option value="FIRE">Камин (ESP32)</option>
+              <option value="AMBILIGHT">Ambilight (ESP32)</option>
             </select>
             <div class="rgb-controls" style="justify-content:space-between;">
-              <div style="display:flex;align-items:center;gap:8px;">
+              <div id="effect-colors-row" style="display:flex;align-items:center;gap:8px;">
                 <input type="color" id="effect-color-primary" class="color-well" value="#8b5cf6" title="Основной цвет эффекта">
-                <input type="color" id="effect-color-secondary" class="color-well" value="#ec4899" title="Дополнительный цвет эффекта">
+                <input type="color" id="effect-color-secondary" class="color-well" value="#ec4899" title="Дополнительный цвет (для перелива 2 цветов)">
               </div>
-              <button type="button" class="keycap-btn primary-cta" id="btn-apply-custom-effect" title="Применить настроенный цвет и режим эффекта">Применить</button>
+              <button type="button" class="keycap-btn primary-cta" id="btn-apply-custom-effect" title="Применить настроенный эффект и цвета без сброса">Применить</button>
             </div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:4px;">
               <label class="card-desc" style="display:flex;flex-direction:column;gap:4px;">
@@ -742,7 +750,7 @@
           <div class="divider-line" style="margin: 14px 0;"></div>
           <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
             <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; flex:1 1 420px;">
-              <span class="pill-mini mono" id="updater-version-pill">Версия: v1.1.0</span>
+              <span class="pill-mini mono" id="updater-version-pill">Версия: v1.2.0</span>
               <span class="pill-mini mono" id="updater-repo-label" title="Официальный репозиторий обновлений (изменение отключено)">GitHub: kotpers67-spec/pc-bot-controller</span>
               <button type="button" class="keycap-btn" id="btn-check-update" title="Загрузить список релизов и проверить обновления в GitHub">Проверить / Список версий</button>
               <select id="updater-version-select" class="recessed-select mono" style="min-width:170px;" hidden title="Выберите любую версию (новую для обновления или старую для отката)"></select>

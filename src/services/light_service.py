@@ -7,6 +7,7 @@ import os
 import socket
 import subprocess
 import time
+import threading
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 logger = logging.getLogger(__name__)
@@ -170,6 +171,7 @@ def toggle_ambilight() -> bool:
     resp = _send_command("AMBILIGHT_TOGGLE")
     return bool(resp and "OK" in resp)
 def set_static_color(r: int, g: int, b: int) -> bool:
+    stop_custom_effect()
     r = max(0, min(255, int(r)))
     g = max(0, min(255, int(g)))
     b = max(0, min(255, int(b)))
@@ -179,6 +181,7 @@ def set_mode(mode_name: str) -> bool:
 \
 \
 \
+    stop_custom_effect()
     norm = mode_name.strip().upper()
     if norm == "AMBILIGHT":
         resp = _send_command("SET_MODE AMBILIGHT")
@@ -214,5 +217,91 @@ def turn_strip_on() -> bool:
     resp = _send_command("STRIP_ON")
     return bool(resp and "OK" in resp)
 def turn_strip_off() -> bool:
+    stop_custom_effect()
     resp = _send_command("STRIP_OFF")
     return bool(resp and "OK" in resp)
+_EFFECT_LOCK = threading.Lock()
+_EFFECT_STOP = threading.Event()
+_EFFECT_THREAD: Optional[threading.Thread] = None
+_LIGHT_BACKEND = "esp32"
+def get_light_backend() -> str:
+    return _LIGHT_BACKEND
+def set_light_backend(backend: str) -> str:
+    global _LIGHT_BACKEND
+    norm = str(backend or "esp32").strip().lower()
+    if norm not in ("esp32", "ble"):
+        norm = "esp32"
+    _LIGHT_BACKEND = norm
+    return _LIGHT_BACKEND
+def stop_custom_effect() -> None:
+    global _EFFECT_THREAD
+    with _EFFECT_LOCK:
+        _EFFECT_STOP.set()
+        t = _EFFECT_THREAD
+        _EFFECT_THREAD = None
+    if t and t.is_alive() and threading.current_thread() != t:
+        t.join(timeout=0.5)
+def _send_color_to_backend(r: int, g: int, b: int, backend: str) -> bool:
+    if backend == "ble":
+        try:
+            from src.services.ble_light_service import set_ble_color_sync
+            res = set_ble_color_sync(r, g, b)
+            return bool(res.get("success"))
+        except Exception:
+            return False
+    resp = _send_command(f"SET_COLOR {r} {g} {b}", timeout=1.0, auto_start=False)
+    return bool(resp and "OK" in resp)
+def start_custom_effect(
+    mode: str,
+    color1: Tuple[int, int, int],
+    color2: Tuple[int, int, int],
+    speed: int = 65,
+    brightness: int = 90,
+    backend: Optional[str] = None,
+) -> Dict[str, Any]:
+    global _EFFECT_THREAD
+    norm = str(mode or "BREATHE").strip().upper()
+    if norm == "AUDIO":
+        return {"success": False, "error": "Для режима «Светомузыка» цвета не настраиваются — он реагирует на звук ПК."}
+    target = set_light_backend(backend) if backend else _LIGHT_BACKEND
+    spd = max(10, min(100, int(speed)))
+    br = max(10, min(100, int(brightness))) / 100.0
+    c1 = tuple(max(0, min(255, int(v))) for v in color1)
+    c2 = tuple(max(0, min(255, int(v))) for v in color2)
+    stop_custom_effect()
+    if norm in ("RAINBOW", "LOAD", "FIRE", "AMBILIGHT"):
+        if target == "ble":
+            return {"success": False, "error": f"Режим {norm} работает только через ESP32 по проводу. Для Bluetooth выберите Дыхание, Перелив или Статика."}
+        ok = set_mode(norm)
+        return {"success": ok, "mode": norm, "backend": target, "error": None if ok else "ESP32 не ответила на переключение режима."}
+    if norm == "STATIC":
+        r = int(c1[0] * br)
+        g = int(c1[1] * br)
+        b = int(c1[2] * br)
+        ok = _send_color_to_backend(r, g, b, target)
+        return {"success": ok, "mode": "STATIC", "backend": target, "error": None if ok else "Не удалось отправить цвет на устройство."}
+    import math as _math
+    _EFFECT_STOP.clear()
+    def _anim_loop():
+        t0 = time.monotonic()
+        step_sleep = 0.08 if target == "esp32" else 0.45
+        freq = 0.35 + (spd / 100.0) * 1.4
+        while not _EFFECT_STOP.is_set():
+            dt = time.monotonic() - t0
+            wave = 0.5 * (1.0 + _math.sin(2.0 * _math.pi * freq * dt))
+            if norm == "BREATHE":
+                factor = (0.12 + 0.88 * wave) * br
+                r = int(c1[0] * factor)
+                g = int(c1[1] * factor)
+                b = int(c1[2] * factor)
+            else:                            
+                r = int((c1[0] + (c2[0] - c1[0]) * wave) * br)
+                g = int((c1[1] + (c2[1] - c1[1]) * wave) * br)
+                b = int((c1[2] + (c2[2] - c1[2]) * wave) * br)
+            _send_color_to_backend(r, g, b, target)
+            _EFFECT_STOP.wait(step_sleep)
+    t = threading.Thread(target=_anim_loop, daemon=True)
+    with _EFFECT_LOCK:
+        _EFFECT_THREAD = t
+    t.start()
+    return {"success": True, "mode": norm, "backend": target}

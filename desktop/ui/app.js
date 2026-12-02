@@ -899,16 +899,46 @@
         showToast(`Ошибка: ${err.message}`, 'error');
       }
     });
+    $('#light-backend-select')?.addEventListener('change', async (e) => {
+      const backend = e.target.value;
+      try {
+        await apiPost('/api/light/backend', { backend });
+        showToast(backend === 'ble' ? 'Источник по умолчанию: Bluetooth ПК' : 'Источник по умолчанию: ESP32 по проводу');
+      } catch (err) {
+        showToast(`Ошибка смены источника: ${err.message}`, 'error');
+      }
+    });
+    $('#effect-custom-select')?.addEventListener('change', (e) => {
+      const mode = e.target.value;
+      const colorsRow = $('#effect-colors-row');
+      const secColor = $('#effect-color-secondary');
+      if (colorsRow) {
+        colorsRow.hidden = ['RAINBOW', 'LOAD', 'FIRE', 'AMBILIGHT'].includes(mode);
+      }
+      if (secColor) {
+        secColor.hidden = mode !== 'PULSE';
+      }
+    });
     $('#btn-apply-custom-effect')?.addEventListener('click', async (e) => {
       const btn = e.currentTarget;
       const mode = $('#effect-custom-select')?.value || 'BREATHE';
-      const rgb = hexToRgb($('#effect-color-primary')?.value || '#8b5cf6');
+      const backend = $('#light-backend-select')?.value || 'esp32';
+      const c1 = hexToRgb($('#effect-color-primary')?.value || '#8b5cf6');
+      const c2 = hexToRgb($('#effect-color-secondary')?.value || '#ec4899');
+      const speed = Number($('#effect-speed')?.value || 65);
+      const brightness = Number($('#effect-bright')?.value || 90);
       btn.classList.add('is-pressed');
       btn.disabled = true;
       try {
-        await apiPost('/api/light/color', rgb);
-        await apiPost('/api/light/mode', { mode });
-        showToast(`Эффект ${mode} применён (цвет ${rgb.r}, ${rgb.g}, ${rgb.b})`);
+        const res = await apiPost('/api/light/custom_effect', {
+          mode,
+          color1: [c1.r, c1.g, c1.b],
+          color2: [c2.r, c2.g, c2.b],
+          speed,
+          brightness,
+          backend,
+        });
+        showToast(`Эффект ${mode} запущен (${res.backend === 'ble' ? 'Bluetooth' : 'ESP32'})`);
         loadLightStatus();
       } catch (err) {
         showToast(`Ошибка настройки эффекта: ${err.message}`, 'error');

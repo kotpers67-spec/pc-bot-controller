@@ -235,6 +235,8 @@ class WebAppServer:
         r.add_post("/api/light/preset", self.handle_light_preset)
         r.add_post("/api/light/color", self.handle_light_color)
         r.add_post("/api/light/ambilight", self.handle_light_ambilight)
+        r.add_post("/api/light/backend", self.handle_light_backend)
+        r.add_post("/api/light/custom_effect", self.handle_light_custom_effect)
         r.add_get("/api/openrgb/status", self.handle_openrgb_status)
         r.add_post("/api/openrgb/off", self.handle_openrgb_off)
         r.add_post("/api/openrgb/color", self.handle_openrgb_color)
@@ -629,6 +631,30 @@ class WebAppServer:
             return web.json_response({"success": bool(ok), "enabled": enabled})
         except Exception as exc:
             return web.json_response({"success": False, "error": str(exc)}, status=500)
+    async def handle_light_backend(self, request: web.Request) -> web.Response:
+        from src.services.light_service import set_light_backend
+        data = await self._read_json(request)
+        backend = set_light_backend(str(data.get("backend", "esp32")))
+        return web.json_response({"success": True, "backend": backend})
+    async def handle_light_custom_effect(self, request: web.Request) -> web.Response:
+        from src.services.light_service import start_custom_effect
+        data = await self._read_json(request)
+        mode = str(data.get("mode", "BREATHE"))
+        c1 = data.get("color1") or [139, 92, 246]
+        c2 = data.get("color2") or [236, 72, 153]
+        speed = int(data.get("speed", 65))
+        brightness = int(data.get("brightness", 90))
+        backend = data.get("backend")
+        res = await asyncio.to_thread(
+            start_custom_effect,
+            mode,
+            (int(c1[0]), int(c1[1]), int(c1[2])),
+            (int(c2[0]), int(c2[1]), int(c2[2])),
+            speed,
+            brightness,
+            backend,
+        )
+        return web.json_response(res)
     async def handle_openrgb_status(self, request: web.Request) -> web.Response:
         status = await asyncio.to_thread(_get_openrgb_status_sync)
         return web.json_response({"success": True, **status})

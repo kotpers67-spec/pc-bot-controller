@@ -120,6 +120,34 @@ def _build_color_packet(protocol: str, r: int, g: int, b: int) -> bytes:
         pkt.append(xor & 0xFF)
         return bytes(pkt)
     return bytes([0x7E, 0x00, 0x05, 0x03, r, g, b, 0x00, 0xEF])
+def _run_mta_sync(coro_fn):
+    import ctypes
+    import os
+    holder: Dict[str, Any] = {}
+    def _worker():
+        if os.name == "nt":
+            try:
+                ctypes.windll.ole32.CoInitializeEx(None, 0)                        
+            except Exception:
+                pass
+        try:
+            holder["result"] = asyncio.run(coro_fn())
+        except Exception as exc:
+            holder["error"] = exc
+        finally:
+            if os.name == "nt":
+                try:
+                    ctypes.windll.ole32.CoUninitialize()
+                except Exception:
+                    pass
+    t = threading.Thread(target=_worker, daemon=True)
+    t.start()
+    t.join()
+    if "error" in holder:
+        raise holder["error"]
+    return holder.get("result")
+async def _run_mta_async(coro_fn):
+    return await asyncio.to_thread(_run_mta_sync, coro_fn)
 async def scan_ble_lights(timeout: float = 5.0) -> Dict[str, Any]:
     global _last_scan_results
     try:
@@ -131,7 +159,7 @@ async def scan_ble_lights(timeout: float = 5.0) -> Dict[str, Any]:
             "error": "Библиотека bleak не установлена. Перезапустите установку зависимостей.",
         }
     try:
-        discovered = await BleakScanner.discover(timeout=timeout, return_adv=True)
+        discovered = await _run_mta_async(lambda: BleakScanner.discover(timeout=timeout, return_adv=True))
     except Exception as exc:
         msg = str(exc)
         if "WinRT" in msg or "adapter" in msg.lower() or "bluetooth" in msg.lower():
@@ -167,7 +195,7 @@ async def probe_and_select(address: str, protocol_override: Optional[str] = None
     address = (address or "").strip()
     if not address:
         return {"success": False, "error": "Не указан MAC-адрес Bluetooth-устройства."}
-    try:
+    async def _probe_inner() -> Dict[str, Any]:
         async with BleakClient(address, timeout=8.0) as client:
             if not client.is_connected:
                 return {"success": False, "error": "Не удалось подключиться к устройству по Bluetooth."}
@@ -217,6 +245,8 @@ async def probe_and_select(address: str, protocol_override: Optional[str] = None
             }
             save_ble_device(saved)
             return {"success": True, "device": saved}
+    try:
+        return await _run_mta_async(_probe_inner)
     except Exception as exc:
         return {
             "success": False,
@@ -236,15 +266,19 @@ async def _send_packet(packet: bytes, char_uuid: Optional[str] = None) -> Dict[s
     address = saved["address"]
     target_char = char_uuid or saved.get("char_uuid")
     without_resp = bool(saved.get("without_response", True))
-    try:
+    async def _send_inner() -> Dict[str, Any]:
         async with BleakClient(address, timeout=7.0) as client:
             await client.write_gatt_char(target_char, packet, response=not without_resp)
         return {"success": True, "device": saved}
+    try:
+        return await _run_mta_async(_send_inner)
     except Exception as exc:
         return {
             "success": False,
             "error": f"Ошибка отправки команды на ленту «{saved.get('name', address)}»: {exc}",
         }
+def set_ble_color_sync(r: int, g: int, b: int, protocol_override: Optional[str] = None) -> Dict[str, Any]:
+    return _run_mta_sync(lambda: set_ble_color(r, g, b, protocol_override=protocol_override))
 async def set_ble_power(on: bool, protocol_override: Optional[str] = None) -> Dict[str, Any]:
     saved = get_saved_ble_device()
     if not saved:
