@@ -1237,11 +1237,11 @@ class WebAppServer:
         working = [r for r in results if r.get("ok")]
         if working:
             best_mode = working[0].get("mode", "auto")
-            _update_env_file(_ENV_PATH, {"TELEGRAM_BYPASS_MODE": best_mode})
+            await asyncio.to_thread(_write_env_updates, _ENV_PATH, {"TELEGRAM_BYPASS_MODE": best_mode})
             steps.append(f"Рабочий канал найден: «{working[0].get('label', best_mode)}». Режим сохранён в .env.")
             summary = f"Готово! Выбран рабочий канал: {working[0].get('label', best_mode)}."
         else:
-            _update_env_file(_ENV_PATH, {"TELEGRAM_BYPASS_MODE": "combined"})
+            await asyncio.to_thread(_write_env_updates, _ENV_PATH, {"TELEGRAM_BYPASS_MODE": "combined"})
             steps.append("Прямой доступ и локальный прокси не ответили. Вставлен режим «combined». Укажите TELEGRAM_API_BASE (Cloudflare Worker) или внешний SOCKS5 прокси.")
             summary = "Ни один канал не ответил. Вставьте адрес Cloudflare Worker или прокси в поля ниже."
         return web.json_response({
@@ -1267,7 +1267,7 @@ class WebAppServer:
         data = await self._read_json(request)
         enabled = bool(data.get("enabled", True)) if isinstance(data, dict) else True
         set_auto_update_enabled(enabled)
-        _update_env_file(_ENV_PATH, {"AUTO_UPDATE_CHECK": "true" if enabled else "false"})
+        await asyncio.to_thread(_write_env_updates, _ENV_PATH, {"AUTO_UPDATE_CHECK": "true" if enabled else "false"})
         return web.json_response({"success": True, "auto_check": enabled})
     async def handle_updater_check(self, request: web.Request) -> web.Response:
         from src.services.updater_service import check_for_updates, FIXED_GITHUB_REPO
