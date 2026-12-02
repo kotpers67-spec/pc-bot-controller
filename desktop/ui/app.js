@@ -15,6 +15,14 @@
   };
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  function escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
   function showToast(message, kind = 'ok') {
     const region = $('#toast-region');
     if (!region) return;
@@ -550,9 +558,10 @@
       row.className = 'prank-item';
       const isSelected = activeAddr && dev.address?.toLowerCase() === activeAddr.toLowerCase();
       const badge = dev.is_likely_led ? 'LED-лента' : 'BLE устройство';
+      const badgeStyle = dev.is_likely_led ? 'background:var(--accent);color:var(--accent-contrast);border-color:transparent;' : '';
       row.innerHTML = `
         <div class="prank-info">
-          <span class="prank-name">${escapeHtml(dev.name || 'Без имени')} <span class="pill-mini mono">${escapeHtml(badge)} · ${dev.rssi ?? '?'} dBm</span></span>
+          <span class="prank-name">${escapeHtml(dev.name || 'Без имени')} <span class="pill-mini mono" style="${badgeStyle}">${escapeHtml(badge)} · ${dev.rssi ?? '?'} dBm</span></span>
           <span class="prank-desc mono">${escapeHtml(dev.address)} · Протокол: ${escapeHtml(dev.protocol_label || dev.protocol || 'Авто')}</span>
         </div>
         <div class="prank-btns">

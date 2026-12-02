@@ -15,8 +15,9 @@ _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 _STATE_FILE = _PROJECT_ROOT / "data" / "bot_state.json"
 _STATE_LOCK = threading.Lock()
 LED_NAME_HINTS = (
-    "elk", "bledom", "melk", "triones", "happy", "led", "rgb", "strip",
-    "lamp", "govee", "ihoment", "magic", "lotus", "qhm", "zengge", "light",
+    "elk", "bledom", "melk", "bj_led", "bj-", "duoco", "sp105", "sp110", "sp611",
+    "triones", "happy", "led", "rgb", "strip", "lamp", "govee", "ihoment",
+    "magic", "lotus", "qhm", "zengge", "light", "cled", "ble_",
 )
 KNOWN_SERVICE_UUIDS = {
     "0000fff0-0000-1000-8000-00805f9b34fb": "elk_bledom",
@@ -24,6 +25,7 @@ KNOWN_SERVICE_UUIDS = {
     "0000ffd5-0000-1000-8000-00805f9b34fb": "triones",
     "0000ffe5-0000-1000-8000-00805f9b34fb": "magichome",
     "0000ffe0-0000-1000-8000-00805f9b34fb": "elk_bledom",
+    "0000ee01-0000-1000-8000-00805f9b34fb": "bj_led",
     "00010203-0405-0607-0809-0a0b0c0d1910": "govee",
 }
 KNOWN_CHAR_UUIDS = {
@@ -31,10 +33,12 @@ KNOWN_CHAR_UUIDS = {
     "0000ffd9-0000-1000-8000-00805f9b34fb": "triones",
     "0000ffe9-0000-1000-8000-00805f9b34fb": "magichome",
     "0000ffe1-0000-1000-8000-00805f9b34fb": "elk_bledom",
+    "0000ee02-0000-1000-8000-00805f9b34fb": "bj_led",
     "00010203-0405-0607-0809-0a0b0c0d2b11": "govee",
 }
 PROTOCOL_LABELS = {
-    "elk_bledom": "ELK-BLEDOM / MELK",
+    "elk_bledom": "ELK-BLEDOM / MELK / DuoCo",
+    "bj_led": "BJ_LED (китайская лента)",
     "triones": "Triones / HappyLighting",
     "magichome": "MagicHome / Zengge",
     "govee": "Govee / iHoment",
@@ -75,7 +79,9 @@ def _guess_protocol(name: str, service_uuids: List[str]) -> Tuple[str, bool]:
         su_low = su.lower()
         if su_low in KNOWN_SERVICE_UUIDS:
             return KNOWN_SERVICE_UUIDS[su_low], True
-    if any(k in low for k in ("elk", "bledom", "melk", "lotus")):
+    if any(k in low for k in ("bj_led", "bj-")):
+        return "bj_led", True
+    if any(k in low for k in ("elk", "bledom", "melk", "lotus", "duoco")):
         return "elk_bledom", True
     if any(k in low for k in ("triones", "happy", "lednet", "zengge")):
         return "triones", True
@@ -86,6 +92,8 @@ def _guess_protocol(name: str, service_uuids: List[str]) -> Tuple[str, bool]:
     is_likely = any(h in low for h in LED_NAME_HINTS)
     return ("elk_bledom" if is_likely else "auto"), is_likely
 def _build_power_packet(protocol: str, on: bool) -> bytes:
+    if protocol == "bj_led":
+        return bytes([0x69, 0x96, 0x02, 0x01, 0x01 if on else 0x00])
     if protocol == "triones":
         return bytes([0xCC, 0x23 if on else 0x24, 0x33])
     if protocol == "magichome":
@@ -106,6 +114,8 @@ def _build_color_packet(protocol: str, r: int, g: int, b: int) -> bytes:
     r = max(0, min(255, int(r)))
     g = max(0, min(255, int(g)))
     b = max(0, min(255, int(b)))
+    if protocol == "bj_led":
+        return bytes([0x69, 0x96, 0x05, 0x02, r, g, b, 0xFF])
     if protocol == "triones":
         return bytes([0x56, r, g, b, 0x00, 0xF0, 0xAA])
     if protocol == "magichome":

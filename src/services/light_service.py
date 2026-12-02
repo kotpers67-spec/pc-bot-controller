@@ -175,6 +175,8 @@ def set_static_color(r: int, g: int, b: int) -> bool:
     r = max(0, min(255, int(r)))
     g = max(0, min(255, int(g)))
     b = max(0, min(255, int(b)))
+    if _LIGHT_BACKEND == "ble":
+        return _send_color_to_backend(r, g, b, "ble")
     resp = _send_command(f"SET_COLOR {r} {g} {b}")
     return bool(resp and "OK" in resp)
 def set_mode(mode_name: str) -> bool:
@@ -203,6 +205,11 @@ def set_static_preset(preset_name: str) -> bool:
         "NEUTRAL": "NEUTRAL_WHITE",
     }
     canonical = alias_map.get(key, key)
+    if _LIGHT_BACKEND == "ble":
+        rgb = PRESETS.get(canonical) or PRESETS.get(key)
+        if rgb:
+            return set_static_color(rgb[0], rgb[1], rgb[2])
+        return False
     resp = _send_command(f"PRESET {canonical}")
     if resp and "OK" in resp:
         return True
@@ -213,11 +220,22 @@ def set_static_preset(preset_name: str) -> bool:
     if rgb:
         return set_static_color(rgb[0], rgb[1], rgb[2])
     return False
+def _send_power_to_ble(on: bool) -> bool:
+    try:
+        from src.services.ble_light_service import _run_mta_sync, set_ble_power
+        res = _run_mta_sync(lambda: set_ble_power(on))
+        return bool(res and res.get("success"))
+    except Exception:
+        return False
 def turn_strip_on() -> bool:
+    if _LIGHT_BACKEND == "ble":
+        return _send_power_to_ble(True)
     resp = _send_command("STRIP_ON")
     return bool(resp and "OK" in resp)
 def turn_strip_off() -> bool:
     stop_custom_effect()
+    if _LIGHT_BACKEND == "ble":
+        return _send_power_to_ble(False)
     resp = _send_command("STRIP_OFF")
     return bool(resp and "OK" in resp)
 _EFFECT_LOCK = threading.Lock()
