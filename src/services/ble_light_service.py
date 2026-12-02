@@ -158,8 +158,63 @@ def _run_mta_sync(coro_fn):
     return holder.get("result")
 async def _run_mta_async(coro_fn):
     return await asyncio.to_thread(_run_mta_sync, coro_fn)
-async def scan_ble_lights(timeout: float = 5.0) -> Dict[str, Any]:
+async def scan_ble_lights(timeout: float = 5.0, via: str = "pc") -> Dict[str, Any]:
     global _last_scan_results
+    via_mode = (via or "pc").strip().lower()
+    if via_mode == "esp32":
+        def _esp32_scan() -> Dict[str, Any]:
+            from src.services.light_service import _send_command, is_pc_sync_port_open
+            if not is_pc_sync_port_open():
+                return {
+                    "success": False,
+                    "devices": [],
+                    "error": "ESP32 не подключена (агент pc_sync на порту 28132 недоступен). Подключите ESP32 или выберите «Bluetooth модуль ПК».",
+                }
+            resp = _send_command("BLE_SCAN", timeout=max(5.0, float(timeout) + 2.0), auto_start=False)
+            if not resp:
+                return {
+                    "success": False,
+                    "devices": [],
+                    "error": "ESP32 не ответила на команду сканирования BLE_SCAN.",
+                }
+            low = resp.lower()
+            if "unknown" in low or "invalid" in low or "err" in low and "ok" not in low:
+                return {
+                    "success": False,
+                    "devices": [],
+                    "error": "Прошивка вашей ESP32 не поддерживает BLE_SCAN (работает только проводное управление лентой). Выберите способ «Bluetooth модуль ПК».",
+                }
+            devices: List[Dict[str, Any]] = []
+            try:
+                raw_json = resp.split(" ", 1)[1] if resp.startswith("OK ") else resp
+                parsed = json.loads(raw_json)
+                if isinstance(parsed, list):
+                    for d in parsed:
+                        if not isinstance(d, dict):
+                            continue
+                        name = str(d.get("name") or "BLE устройство").strip()
+                        addr = str(d.get("address") or d.get("mac") or "").strip()
+                        rssi = d.get("rssi", -75)
+                        proto, is_likely = _guess_protocol(name, [])
+                        if addr:
+                            devices.append({
+                                "address": addr,
+                                "name": name,
+                                "rssi": rssi,
+                                "protocol": proto,
+                                "protocol_label": PROTOCOL_LABELS.get(proto, proto),
+                                "is_likely_led": is_likely,
+                                "service_uuids": [],
+                                "via": "esp32",
+                            })
+            except Exception:
+                pass
+            devices.sort(key=lambda x: (not x["is_likely_led"], -(x["rssi"] or -99)))
+            return {"success": True, "devices": devices, "count": len(devices), "via": "esp32"}
+        res = await asyncio.to_thread(_esp32_scan)
+        if res.get("success"):
+            _last_scan_results = res.get("devices", [])
+        return res
     try:
         from bleak import BleakScanner
     except ImportError:

@@ -493,8 +493,14 @@
           </div>
           <div class="divider-line" style="margin: 10px 0;"></div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
-            <span class="card-desc">Нажмите «Сканировать Bluetooth» — внизу появится список всех найденных устройств.</span>
-            <button type="button" class="keycap-btn primary-cta" id="btn-ble-scan" title="Просканирует ближайшие Bluetooth LE устройства и определит LED-ленты и лампы">Сканировать Bluetooth</button>
+            <span class="card-desc">Выберите способ сканирования и нажмите «Сканировать Bluetooth» — внизу появится список всех найденных устройств.</span>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <select id="ble-scan-via" class="field-input" style="width:auto;min-width:190px;" title="Через что искать Bluetooth-ленты: встроенный Bluetooth ПК или подключённая ESP32">
+                <option value="pc">Bluetooth модуль ПК</option>
+                <option value="esp32">Через ESP32 (по проводу)</option>
+              </select>
+              <button type="button" class="keycap-btn primary-cta" id="btn-ble-scan" title="Просканирует ближайшие Bluetooth LE устройства и определит LED-ленты и лампы">Сканировать Bluetooth</button>
+            </div>
           </div>
           <div id="ble-devices-list" class="prank-list" style="gap: 8px;">
             <p class="card-desc" id="ble-empty-hint">Список пуст. Нажмите «Сканировать Bluetooth» выше, чтобы найти рядом все устройства.</p>
@@ -751,7 +757,7 @@
           <div class="divider-line" style="margin: 14px 0;"></div>
           <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
             <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; flex:1 1 420px;">
-              <span class="pill-mini mono" id="updater-version-pill">Версия: v1.2.1</span>
+              <span class="pill-mini mono" id="updater-version-pill">Версия: v1.2.2</span>
               <span class="pill-mini mono" id="updater-repo-label" title="Официальный репозиторий обновлений (изменение отключено)">GitHub: kotpers67-spec/pc-bot-controller</span>
               <button type="button" class="keycap-btn" id="btn-check-update" title="Загрузить список релизов и проверить обновления в GitHub">Проверить / Список версий</button>
               <select id="updater-version-select" class="recessed-select mono" style="min-width:170px;" hidden title="Выберите любую версию (новую для обновления или старую для отката)"></select>

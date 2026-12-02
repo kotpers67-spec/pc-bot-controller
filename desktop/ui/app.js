@@ -1076,16 +1076,19 @@
     });
     $('#btn-ble-scan')?.addEventListener('click', async (e) => {
       const btn = e.currentTarget;
+      const via = $('#ble-scan-via')?.value || 'pc';
+      btn.classList.add('is-pressed');
       btn.disabled = true;
       const prev = btn.textContent;
       btn.textContent = 'Поиск Bluetooth...';
       try {
-        const res = await apiPost('/api/ble/scan', { timeout: 5 });
+        const res = await apiPost('/api/ble/scan', { timeout: 5, via });
         renderBleDevices(res.devices || []);
         showToast(`Найдено Bluetooth-устройств: ${res.count || 0}`);
       } catch (err) {
         showToast(`Ошибка сканирования Bluetooth: ${err.message}`, 'error');
       } finally {
+        btn.classList.remove('is-pressed');
         btn.disabled = false;
         btn.textContent = prev;
       }

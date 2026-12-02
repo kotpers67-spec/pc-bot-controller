@@ -740,9 +740,10 @@ class WebAppServer:
     async def handle_ble_scan(self, request: web.Request) -> web.Response:
         data = await self._read_json(request)
         timeout = max(2.0, min(12.0, float(data.get("timeout", 5.0))))
+        via = str(data.get("via", "pc")).strip().lower()
         try:
             from src.services.ble_light_service import scan_ble_lights
-            res = await scan_ble_lights(timeout=timeout)
+            res = await scan_ble_lights(timeout=timeout, via=via)
             return web.json_response(res)
         except Exception as exc:
             return web.json_response({"success": False, "error": f"Ошибка сканирования Bluetooth: {exc}"}, status=500)
