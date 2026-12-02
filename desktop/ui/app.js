@@ -908,11 +908,28 @@
         showToast(`Ошибка: ${err.message}`, 'error');
       }
     });
+    $('#switch-sync-openrgb')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      const next = !isSwitchChecked(btn);
+      setSwitchState(btn, next);
+      try {
+        await apiPost('/api/light/sync_openrgb', { enabled: next });
+        showToast(next ? 'Синхронизация OpenRGB с лентой включена' : 'Синхронизация OpenRGB отключена');
+      } catch (err) {
+        setSwitchState(btn, !next);
+        showToast(`Ошибка синхронизации: ${err.message}`, 'error');
+      }
+    });
     $('#light-backend-select')?.addEventListener('change', async (e) => {
       const backend = e.target.value;
       try {
         await apiPost('/api/light/backend', { backend });
-        showToast(backend === 'ble' ? 'Источник по умолчанию: Bluetooth ПК' : 'Источник по умолчанию: ESP32 по проводу');
+        const msg = backend === 'ble'
+          ? 'Источник: Bluetooth ПК'
+          : backend === 'usb'
+            ? 'Источник: USB / OpenRGB напрямую'
+            : 'Источник: ESP32 (pc_sync)';
+        showToast(msg);
       } catch (err) {
         showToast(`Ошибка смены источника: ${err.message}`, 'error');
       }

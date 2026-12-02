@@ -236,6 +236,7 @@ class WebAppServer:
         r.add_post("/api/light/color", self.handle_light_color)
         r.add_post("/api/light/ambilight", self.handle_light_ambilight)
         r.add_post("/api/light/backend", self.handle_light_backend)
+        r.add_post("/api/light/sync_openrgb", self.handle_light_sync_openrgb)
         r.add_post("/api/light/custom_effect", self.handle_light_custom_effect)
         r.add_get("/api/openrgb/status", self.handle_openrgb_status)
         r.add_post("/api/openrgb/off", self.handle_openrgb_off)
@@ -634,8 +635,13 @@ class WebAppServer:
     async def handle_light_backend(self, request: web.Request) -> web.Response:
         from src.services.light_service import set_light_backend
         data = await self._read_json(request)
-        backend = set_light_backend(str(data.get("backend", "esp32")))
+        backend = set_light_backend(str(data.get("backend", "usb")))
         return web.json_response({"success": True, "backend": backend})
+    async def handle_light_sync_openrgb(self, request: web.Request) -> web.Response:
+        from src.services.light_service import set_sync_openrgb
+        data = await self._read_json(request)
+        enabled = set_sync_openrgb(bool(data.get("enabled", True)))
+        return web.json_response({"success": True, "sync_openrgb": enabled})
     async def handle_light_custom_effect(self, request: web.Request) -> web.Response:
         from src.services.light_service import start_custom_effect
         data = await self._read_json(request)

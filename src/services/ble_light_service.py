@@ -261,9 +261,10 @@ async def scan_ble_lights(timeout: float = 5.0, via: str = "pc") -> Dict[str, An
     hint = None
     if len(items) == 0:
         try:
-            from src.services.light_service import is_pc_sync_port_open
-            if is_pc_sync_port_open():
-                hint = "Устройства не найдены, так как ESP32 (COM3) сейчас удерживает BLE-подключение к ленте. Отключите ESP32 от USB, чтобы лента стала видна Bluetooth ПК и телефону."
+            from src.services.light_service import get_light_status
+            st = get_light_status()
+            if st.get("available") and st.get("running") and st.get("port"):
+                hint = f"Устройства не найдены, так как ESP32 ({st.get('port')}) сейчас удерживает BLE-подключение к ленте. Отключите ESP32 от USB, чтобы лента стала видна Bluetooth ПК и телефону."
         except Exception:
             pass
     return {"success": True, "devices": items, "count": len(items), "hint": hint}

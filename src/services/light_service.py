@@ -175,10 +175,16 @@ def set_static_color(r: int, g: int, b: int) -> bool:
     r = max(0, min(255, int(r)))
     g = max(0, min(255, int(g)))
     b = max(0, min(255, int(b)))
+    if _SYNC_OPENRGB:
+        _sync_openrgb_color(r, g, b)
     if _LIGHT_BACKEND == "ble":
         return _send_color_to_backend(r, g, b, "ble")
+    if _LIGHT_BACKEND == "usb":
+        usb_ok = _send_usb_serial_command(f"SET_COLOR {r} {g} {b}")
+        esp_ok = bool(_send_command(f"SET_COLOR {r} {g} {b}", auto_start=False))
+        return usb_ok or esp_ok or _SYNC_OPENRGB
     resp = _send_command(f"SET_COLOR {r} {g} {b}")
-    return bool(resp and "OK" in resp)
+    return bool(resp and "OK" in resp) or _SYNC_OPENRGB
 def set_mode(mode_name: str) -> bool:
 \
 \
@@ -228,27 +234,78 @@ def _send_power_to_ble(on: bool) -> bool:
     except Exception:
         return False
 def turn_strip_on() -> bool:
+    if _SYNC_OPENRGB:
+        _sync_openrgb_color(139, 92, 246)
     if _LIGHT_BACKEND == "ble":
         return _send_power_to_ble(True)
+    if _LIGHT_BACKEND == "usb":
+        usb_ok = _send_usb_serial_command("STRIP_ON")
+        esp_ok = bool(_send_command("STRIP_ON", auto_start=False))
+        return usb_ok or esp_ok or _SYNC_OPENRGB
     resp = _send_command("STRIP_ON")
-    return bool(resp and "OK" in resp)
+    return bool(resp and "OK" in resp) or _SYNC_OPENRGB
 def turn_strip_off() -> bool:
     stop_custom_effect()
+    if _SYNC_OPENRGB:
+        _sync_openrgb_color(0, 0, 0)
     if _LIGHT_BACKEND == "ble":
         return _send_power_to_ble(False)
+    if _LIGHT_BACKEND == "usb":
+        usb_ok = _send_usb_serial_command("STRIP_OFF")
+        esp_ok = bool(_send_command("STRIP_OFF", auto_start=False))
+        return usb_ok or esp_ok or _SYNC_OPENRGB
     resp = _send_command("STRIP_OFF")
-    return bool(resp and "OK" in resp)
+    return bool(resp and "OK" in resp) or _SYNC_OPENRGB
 _EFFECT_LOCK = threading.Lock()
 _EFFECT_STOP = threading.Event()
 _EFFECT_THREAD: Optional[threading.Thread] = None
-_LIGHT_BACKEND = "esp32"
+_LIGHT_BACKEND = "usb"
+_SYNC_OPENRGB = True
+def _sync_openrgb_color(r: int, g: int, b: int) -> bool:
+    try:
+        from src.services.openrgb_service import set_all_color
+        res = set_all_color(r, g, b)
+        return bool(res.get("success"))
+    except Exception:
+        return False
+def _send_usb_serial_command(cmd: str) -> bool:
+    import os
+    if os.name != "nt":
+        return False
+    try:
+        import subprocess
+        ps = (
+            "Get-CimInstance Win32_SerialPort -ErrorAction SilentlyContinue | "
+            "Where-Object { $_.Description -match 'CH340|CP210|USB|UART|ESP|Arduino|Serial' -and $_.DeviceID -ne 'COM4' } | "
+            "Select-Object -First 1 -ExpandProperty DeviceID"
+        )
+        out = subprocess.check_output(
+            ["powershell", "-NoProfile", "-Command", ps],
+            text=True,
+            timeout=2,
+            creationflags=0x08000000,
+        ).strip()
+        if not out or not out.upper().startswith("COM"):
+            return False
+        port_path = f"\\\\.\\{out.upper()}"
+        with open(port_path, "wb", buffering=0) as ser:
+            ser.write((cmd.strip() + "\n").encode("utf-8"))
+        return True
+    except Exception:
+        return False
+def get_sync_openrgb() -> bool:
+    return _SYNC_OPENRGB
+def set_sync_openrgb(enabled: bool) -> bool:
+    global _SYNC_OPENRGB
+    _SYNC_OPENRGB = bool(enabled)
+    return _SYNC_OPENRGB
 def get_light_backend() -> str:
     return _LIGHT_BACKEND
 def set_light_backend(backend: str) -> str:
     global _LIGHT_BACKEND
-    norm = str(backend or "esp32").strip().lower()
-    if norm not in ("esp32", "ble"):
-        norm = "esp32"
+    norm = str(backend or "usb").strip().lower()
+    if norm not in ("usb", "esp32", "ble"):
+        norm = "usb"
     _LIGHT_BACKEND = norm
     return _LIGHT_BACKEND
 def stop_custom_effect() -> None:
@@ -260,15 +317,21 @@ def stop_custom_effect() -> None:
     if t and t.is_alive() and threading.current_thread() != t:
         t.join(timeout=0.5)
 def _send_color_to_backend(r: int, g: int, b: int, backend: str) -> bool:
+    if _SYNC_OPENRGB:
+        _sync_openrgb_color(r, g, b)
     if backend == "ble":
         try:
             from src.services.ble_light_service import set_ble_color_sync
             res = set_ble_color_sync(r, g, b)
             return bool(res.get("success"))
         except Exception:
-            return False
+            return _SYNC_OPENRGB
+    if backend == "usb":
+        u = _send_usb_serial_command(f"SET_COLOR {r} {g} {b}")
+        e = _send_command(f"SET_COLOR {r} {g} {b}", timeout=0.6, auto_start=False)
+        return u or bool(e and "OK" in e) or _SYNC_OPENRGB
     resp = _send_command(f"SET_COLOR {r} {g} {b}", timeout=1.0, auto_start=False)
-    return bool(resp and "OK" in resp)
+    return bool(resp and "OK" in resp) or _SYNC_OPENRGB
 def start_custom_effect(
     mode: str,
     color1: Tuple[int, int, int],
@@ -287,32 +350,48 @@ def start_custom_effect(
     c1 = tuple(max(0, min(255, int(v))) for v in color1)
     c2 = tuple(max(0, min(255, int(v))) for v in color2)
     stop_custom_effect()
-    if norm in ("RAINBOW", "LOAD", "FIRE", "AMBILIGHT"):
-        if target == "ble":
-            return {"success": False, "error": f"Режим {norm} работает только через ESP32 по проводу. Для Bluetooth выберите Дыхание, Перелив или Статика."}
-        ok = set_mode(norm)
-        return {"success": ok, "mode": norm, "backend": target, "error": None if ok else "ESP32 не ответила на переключение режима."}
     if norm == "STATIC":
         r = int(c1[0] * br)
         g = int(c1[1] * br)
         b = int(c1[2] * br)
         ok = _send_color_to_backend(r, g, b, target)
         return {"success": ok, "mode": "STATIC", "backend": target, "error": None if ok else "Не удалось отправить цвет на устройство."}
+    if target == "esp32" and norm in ("RAINBOW", "LOAD", "FIRE", "AMBILIGHT"):
+        set_mode(norm)
+    import colorsys as _colorsys
     import math as _math
     _EFFECT_STOP.clear()
     def _anim_loop():
         t0 = time.monotonic()
-        step_sleep = 0.08 if target == "esp32" else 0.45
+        step_sleep = 0.45 if target == "ble" else 0.08
         freq = 0.35 + (spd / 100.0) * 1.4
         while not _EFFECT_STOP.is_set():
             dt = time.monotonic() - t0
             wave = 0.5 * (1.0 + _math.sin(2.0 * _math.pi * freq * dt))
-            if norm == "BREATHE":
+            if norm == "RAINBOW":
+                hue = (dt * (0.08 + spd / 400.0)) % 1.0
+                rf, gf, bf = _colorsys.hsv_to_rgb(hue, 1.0, br)
+                r, g, b = int(rf * 255), int(gf * 255), int(bf * 255)
+            elif norm == "FIRE":
+                flick = 0.55 + 0.45 * _math.sin(dt * 9.0) * _math.cos(dt * 4.3)
+                r = int(255 * br * min(1.0, flick + 0.2))
+                g = int(75 * br * flick)
+                b = int(8 * br * flick)
+            elif norm == "LOAD":
+                try:
+                    import psutil
+                    cpu = psutil.cpu_percent(interval=None) / 100.0
+                except Exception:
+                    cpu = 0.3
+                r = int(255 * min(1.0, cpu * 1.4) * br)
+                g = int(220 * max(0.0, 1.0 - cpu * 1.2) * br)
+                b = int(40 * br)
+            elif norm == "BREATHE":
                 factor = (0.12 + 0.88 * wave) * br
                 r = int(c1[0] * factor)
                 g = int(c1[1] * factor)
                 b = int(c1[2] * factor)
-            else:                            
+            else:                                       
                 r = int((c1[0] + (c2[0] - c1[0]) * wave) * br)
                 g = int((c1[1] + (c2[1] - c1[1]) * wave) * br)
                 b = int((c1[2] + (c2[2] - c1[2]) * wave) * br)
@@ -322,4 +401,4 @@ def start_custom_effect(
     with _EFFECT_LOCK:
         _EFFECT_THREAD = t
     t.start()
-    return {"success": True, "mode": norm, "backend": target}
+    return {"success": True, "mode": norm, "backend": target, "sync_openrgb": _SYNC_OPENRGB}
