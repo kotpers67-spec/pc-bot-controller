@@ -668,6 +668,36 @@
   }
   function bindEvents() {
     document.addEventListener('click', async (e) => {
+      const revealBtn = e.target.closest('[data-reveal-field]');
+      if (revealBtn) {
+        const field = revealBtn.dataset.revealField;
+        const input = document.getElementById(revealBtn.dataset.targetInput || '');
+        if (!input) return;
+        const isHidden = input.classList.contains('secret-blurred') || input.type === 'password';
+        if (isHidden) {
+          revealBtn.classList.add('is-pressed');
+          revealBtn.disabled = true;
+          try {
+            const res = await apiPost('/api/settings/reveal', { field });
+            if (res.success && typeof res.value === 'string' && res.value) {
+              input.value = res.value;
+            }
+            input.type = 'text';
+            input.classList.remove('secret-blurred');
+            revealBtn.title = 'Скрыть и размыть значение';
+          } catch (err) {
+            showToast(`Не удалось показать: ${err.message}`, 'error');
+          } finally {
+            revealBtn.classList.remove('is-pressed');
+            revealBtn.disabled = false;
+          }
+        } else {
+          input.type = 'password';
+          input.classList.add('secret-blurred');
+          revealBtn.title = 'Показать (глазик)';
+        }
+        return;
+      }
       const bleBtn = e.target.closest('[data-ble-connect]');
       if (bleBtn) {
         const address = bleBtn.dataset.bleConnect;
@@ -1264,10 +1294,10 @@
     $('#win-min')?.addEventListener('click', () => sendWin('win_min'));
     $('#win-max')?.addEventListener('click', () => sendWin('win_max'));
     $('#win-close')?.addEventListener('click', () => sendWin('win_close'));
-    document.addEventListener('pointerdown', (e) => {
+    document.addEventListener('mousedown', (e) => {
       if (e.button !== 0) return;
       if (e.target.closest('button, a, input, select, textarea, .tablist, .status-pill')) return;
-      if (e.clientY <= 48 || e.target.closest('.site-header, .app-header')) {
+      if (e.clientY <= 56 || e.target.closest('.site-header, .app-header, .header-inner')) {
         sendWin('win_drag');
       }
     });

@@ -1015,6 +1015,13 @@ select option {
   background: var(--bg-raised);
   color: var(--fg-primary);
 }
+.secret-blurred {
+  filter: blur(5px);
+  transition: filter 0.2s ease;
+}
+.secret-blurred:focus {
+  filter: blur(1px);
+}
 .log-card {
   min-height: 540px;
 }

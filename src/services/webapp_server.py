@@ -50,6 +50,7 @@ def _mask_secret(value: Optional[str]) -> str:
         return "*" * len(s)
     return f"{s[:4]}...{s[-4:]}"
 def _read_env_dict(env_path: Path) -> Dict[str, str]:
+    from src.core.secret_crypto import decrypt_secret, ENCRYPTED_ENV_KEYS
     result: Dict[str, str] = {}
     if not env_path.is_file():
         return result
@@ -63,15 +64,23 @@ def _read_env_dict(env_path: Path) -> Dict[str, str]:
             v = v.strip()
             if (v.startswith('"') and v.endswith('"')) or (v.startswith("'") and v.endswith("'")):
                 v = v[1:-1]
+            if k in ENCRYPTED_ENV_KEYS and v:
+                v = decrypt_secret(v)
             result[k] = v
     except Exception as exc:
         logger.warning("Failed to read .env: %s", exc)
     return result
 def _write_env_updates(env_path: Path, updates: Dict[str, str]) -> None:
+    from src.core.secret_crypto import encrypt_secret, ENCRYPTED_ENV_KEYS
     lines: List[str] = []
     if env_path.is_file():
         lines = env_path.read_text(encoding="utf-8").splitlines()
-    remaining = dict(updates)
+    remaining = {}
+    for k, v in updates.items():
+        if k in ENCRYPTED_ENV_KEYS and v:
+            remaining[k] = encrypt_secret(v)
+        else:
+            remaining[k] = v
     new_lines: List[str] = []
     for raw_line in lines:
         stripped = raw_line.strip()
@@ -247,6 +256,7 @@ class WebAppServer:
         r.add_post("/api/panic", self.handle_panic)
         r.add_get("/api/settings", self.handle_settings_get)
         r.add_post("/api/settings", self.handle_settings_post)
+        r.add_post("/api/settings/reveal", self.handle_settings_reveal)
         r.add_get("/api/logs", self.handle_logs)
         r.add_post("/api/bot/restart", self.handle_bot_restart)
         r.add_get("/api/apps", self.handle_apps_list)
@@ -1017,6 +1027,18 @@ class WebAppServer:
             return web.json_response({"success": True, "updated": sorted(updates.keys())})
         except Exception as exc:
             return web.json_response({"success": False, "error": str(exc)}, status=500)
+    async def handle_settings_reveal(self, request: web.Request) -> web.Response:
+        data = await self._read_json(request)
+        field = str(data.get("field", "")).strip() if isinstance(data, dict) else ""
+        if field not in ("TELEGRAM_BOT_TOKEN", "GEMINI_API_KEY", "ADMIN_USER_IDS"):
+            return web.json_response({"success": False, "error": "Недопустимое поле"}, status=400)
+        env_data = _read_env_dict(_ENV_PATH)
+        val = env_data.get(field, "")
+        if not val and field == "TELEGRAM_BOT_TOKEN":
+            val = settings.telegram_bot_token or ""
+        elif not val and field == "ADMIN_USER_IDS":
+            val = ",".join(str(x) for x in settings.admin_user_ids)
+        return web.json_response({"success": True, "field": field, "value": val})
     async def handle_logs(self, request: web.Request) -> web.Response:
         try:
             lines_count = max(1, min(2000, int(request.query.get("lines", "100"))))

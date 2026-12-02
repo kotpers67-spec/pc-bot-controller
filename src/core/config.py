@@ -2,6 +2,13 @@ import os
 from typing import List, Optional
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from src.core.secret_crypto import decrypt_secret, migrate_env_secrets
+_ROOT_ENV_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), ".env")
+try:
+    from pathlib import Path as _Path
+    migrate_env_secrets(_Path(_ROOT_ENV_PATH))
+except Exception:
+    pass
 class Settings(BaseSettings):
     telegram_bot_token: str = Field(..., alias="TELEGRAM_BOT_TOKEN")
     admin_user_ids: List[int] = Field(default_factory=list, alias="ADMIN_USER_IDS")
@@ -26,6 +33,12 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore"
     )
+    @field_validator("telegram_bot_token", "gemini_api_key", mode="before")
+    @classmethod
+    def decrypt_dpapi_secret(cls, v):
+        if isinstance(v, str):
+            return decrypt_secret(v)
+        return v
     @field_validator("admin_user_ids", mode="before")
     @classmethod
     def parse_admin_ids(cls, v):
