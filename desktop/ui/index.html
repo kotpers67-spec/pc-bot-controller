@@ -291,7 +291,7 @@
           <div class="switch-row">
             <div class="switch-copy">
               <span class="switch-title">Авто-ротация аккаунтов</span>
-              <span class="switch-desc">Автоматический переход при исчерпании квоты</span>
+              <span class="switch-desc">Переход при 429 или достижении порогов лимита</span>
             </div>
             <button type="button" role="switch" aria-checked="false" class="tactile-switch" id="switch-autorot" aria-label="Авто-ротация аккаунтов">
               <span class="switch-track">
@@ -299,6 +299,17 @@
                 <span class="switch-thumb" aria-hidden="true"></span>
               </span>
             </button>
+          </div>
+
+          <div class="recessed-box" style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:10px 12px;">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:0.82rem;">
+              <span class="switch-desc" style="margin:0;">Ротация при: 5ч ≤</span>
+              <input type="number" id="threshold-5h-input" class="recessed-input mono" min="0" max="95" value="10" style="width:58px; min-height:32px; padding:4px 6px; text-align:center;">
+              <span class="switch-desc" style="margin:0;">% · Неделя ≤</span>
+              <input type="number" id="threshold-weekly-input" class="recessed-input mono" min="0" max="95" value="5" style="width:58px; min-height:32px; padding:4px 6px; text-align:center;">
+              <span class="switch-desc" style="margin:0;">%</span>
+            </div>
+            <button type="button" class="keycap-btn" id="btn-save-thresholds" style="min-height:32px; padding:5px 10px; font-size:0.78rem;">Сохранить</button>
           </div>
 
           <div class="btn-group-2">
@@ -962,7 +973,7 @@
 
           <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
             <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; flex:1 1 420px;">
-              <span class="pill-mini mono" id="updater-version-pill">Версия: v1.2.7</span>
+              <span class="pill-mini mono" id="updater-version-pill">Версия: v1.2.8</span>
               <span class="pill-mini mono" id="updater-repo-label" title="Официальный репозиторий обновлений (изменение отключено)">GitHub: kotpers67-spec/pc-bot-controller</span>
               <button type="button" class="keycap-btn" id="btn-check-update" title="Загрузить список релизов и проверить обновления в GitHub">Проверить / Список версий</button>
               <select id="updater-version-select" class="recessed-select mono" style="min-width:170px;" hidden title="Выберите любую версию (новую для обновления или старую для отката)"></select>

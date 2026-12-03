@@ -423,6 +423,13 @@
       $('#acc-count-pill').textContent = `${accounts.length} проф.`;
       setSwitchState($('#switch-autorot'), autorot);
 
+      if (data.thresholds && typeof data.thresholds === 'object') {
+        const fhEl = $('#threshold-5h-input');
+        const wkEl = $('#threshold-weekly-input');
+        if (fhEl && document.activeElement !== fhEl) fhEl.value = String(data.thresholds.five_hour_pct ?? 10);
+        if (wkEl && document.activeElement !== wkEl) wkEl.value = String(data.thresholds.weekly_pct ?? 5);
+      }
+
       const listEl = $('#account-list');
       if (!accounts.length) {
         listEl.innerHTML = '<div class="empty-state">Сохранённых аккаунтов пока нет.</div>';
@@ -432,14 +439,49 @@
       listEl.innerHTML = '';
       accounts.forEach((acc) => {
         const email = typeof acc === 'string' ? acc : (acc.email || acc.name || 'unknown');
-        const isActive = email === activeEmail || Boolean(acc.active);
+        const isActive = email === activeEmail || Boolean(acc.active || acc.is_active);
+        const isReserve = Boolean(acc.is_reserve);
 
         const row = document.createElement('div');
         row.className = 'account-row';
 
+        const left = document.createElement('div');
+        left.style.cssText = 'display:flex; align-items:center; gap:8px; min-width:0; flex:1; flex-wrap:wrap;';
+
         const span = document.createElement('span');
         span.className = 'account-email mono';
         span.textContent = email;
+        left.appendChild(span);
+
+        if (isReserve) {
+          const badge = document.createElement('span');
+          badge.className = 'pill-mini mono';
+          badge.style.color = '#fbbf24';
+          badge.title = 'Запасной аккаунт: не участвует в авто-ротации, только для ручного срочного переключения';
+          badge.textContent = 'Запасной';
+          left.appendChild(badge);
+        }
+
+        const actions = document.createElement('div');
+        actions.style.cssText = 'display:flex; align-items:center; gap:6px; flex-shrink:0;';
+
+        const resBtn = document.createElement('button');
+        resBtn.type = 'button';
+        resBtn.className = `keycap-btn ${isReserve ? 'is-selected' : ''}`;
+        resBtn.style.cssText = 'min-height:32px; padding:5px 10px; font-size:0.78rem;';
+        resBtn.textContent = isReserve ? 'В основе' : 'В запас';
+        resBtn.title = isReserve
+          ? 'Убрать из запасных (вернуть в авто-ротацию)'
+          : 'Сделать запасным (исключить из авто-ротации — только для срочной ручной работы)';
+        resBtn.addEventListener('click', async () => {
+          try {
+            await apiPost('/api/accounts/reserve', { email, reserve: !isReserve });
+            showToast(!isReserve ? `${email} отмечен как запасной` : `${email} возвращён в авто-ротацию`);
+            loadAccounts();
+          } catch (err) {
+            showToast(`Ошибка: ${err.message}`, 'error');
+          }
+        });
 
         const btn = document.createElement('button');
         btn.type = 'button';
@@ -457,7 +499,8 @@
           }
         });
 
-        row.append(span, btn);
+        actions.append(resBtn, btn);
+        row.append(left, actions);
         listEl.appendChild(row);
       });
     } catch (err) {
@@ -987,6 +1030,17 @@
         loadAccounts();
       } catch (err) {
         showToast(`Ошибка захвата: ${err.message}`, 'error');
+      }
+    });
+
+    $('#btn-save-thresholds')?.addEventListener('click', async () => {
+      const fh = Math.max(0, Math.min(95, Number($('#threshold-5h-input')?.value ?? 10)));
+      const wk = Math.max(0, Math.min(95, Number($('#threshold-weekly-input')?.value ?? 5)));
+      try {
+        await apiPost('/api/accounts/thresholds', { five_hour_pct: fh, weekly_pct: wk, enabled: true });
+        showToast(`Пороги сохранены: 5ч ≤ ${fh}%, неделя ≤ ${wk}%`);
+      } catch (err) {
+        showToast(`Ошибка сохранения порогов: ${err.message}`, 'error');
       }
     });
 

@@ -265,6 +265,8 @@ class WebAppServer:
         r.add_post("/api/accounts/select", self.handle_accounts_select)
         r.add_post("/api/accounts/capture", self.handle_accounts_capture)
         r.add_post("/api/accounts/autorotate", self.handle_accounts_autorotate)
+        r.add_post("/api/accounts/reserve", self.handle_accounts_reserve)
+        r.add_post("/api/accounts/thresholds", self.handle_accounts_thresholds)
         r.add_get("/api/quotas", self.handle_quotas)
 
         # Process control
@@ -592,6 +594,7 @@ class WebAppServer:
                 "accounts": [a.model_dump() for a in accounts],
                 "active_email": active.email if active else None,
                 "autorotate": acc_mgr.is_auto_rotation_enabled(),
+                "thresholds": acc_mgr.get_rotation_thresholds(),
             })
         except Exception as exc:
             return web.json_response({"success": False, "error": str(exc)}, status=500)
@@ -631,6 +634,28 @@ class WebAppServer:
         acc_mgr = self._get_account_manager()
         acc_mgr.set_auto_rotation(enabled)
         return web.json_response({"success": True, "enabled": acc_mgr.is_auto_rotation_enabled()})
+
+    async def handle_accounts_reserve(self, request: web.Request) -> web.Response:
+        data = await self._read_json(request)
+        email = (data.get("email") or "").strip()
+        if not email:
+            return web.json_response({"success": False, "error": "email is required"}, status=400)
+        reserve = bool(data.get("reserve", True))
+        acc_mgr = self._get_account_manager()
+        new_val = acc_mgr.set_reserve_account(email, reserve)
+        return web.json_response({"success": True, "email": email, "reserve": new_val})
+
+    async def handle_accounts_thresholds(self, request: web.Request) -> web.Response:
+        data = await self._read_json(request)
+        acc_mgr = self._get_account_manager()
+        try:
+            fh = int(data["five_hour_pct"]) if "five_hour_pct" in data else None
+            wk = int(data["weekly_pct"]) if "weekly_pct" in data else None
+            en = bool(data["enabled"]) if "enabled" in data else None
+        except Exception:
+            return web.json_response({"success": False, "error": "invalid threshold values"}, status=400)
+        res = acc_mgr.set_rotation_thresholds(five_hour_pct=fh, weekly_pct=wk, enabled=en)
+        return web.json_response({"success": True, "thresholds": res})
 
     async def handle_quotas(self, request: web.Request) -> web.Response:
         tracker_data: Dict[str, Any] = {}

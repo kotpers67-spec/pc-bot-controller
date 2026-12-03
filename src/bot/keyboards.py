@@ -38,35 +38,33 @@ class QuotaCallback(CallbackData, prefix="quota"):
 
 def get_main_reply_keyboard() -> ReplyKeyboardMarkup:
     """
-    Постоянная нижняя клавиатура быстрого доступа со всеми функциями.
-    Объединяет управление Antigravity и полный пульт управления ПК.
+    Постоянная нижняя клавиатура быстрого доступа со всеми ключевыми функциями.
+    '💡 Подсветка стола' и '⚡ Нагрузка ПК' вынесены в быстрый доступ прямо под поле ввода.
     """
     builder = ReplyKeyboardBuilder()
-    builder.row(
-        KeyboardButton(text="📊 Интерактивный виджет"),
-    )
     builder.row(
         KeyboardButton(text="📊 Статус ПК"),
         KeyboardButton(text="📸 Скриншот"),
     )
     builder.row(
+        KeyboardButton(text="💡 Подсветка стола"),
+        KeyboardButton(text="⚡ Нагрузка ПК"),
+    )
+    builder.row(
         KeyboardButton(text="🚀 Antigravity"),
+        KeyboardButton(text="🤖 OpenCode"),
         KeyboardButton(text="📈 Квоты и лимиты"),
     )
     builder.row(
-        KeyboardButton(text="👥 Аккаунты"),
-        KeyboardButton(text="🔁 Авто-ротация"),
-    )
-    builder.row(
-        KeyboardButton(text="🔊 Звук"),
         KeyboardButton(text="🖥️ Экран и питание"),
+        KeyboardButton(text="🔊 Звук"),
     )
     builder.row(
+        KeyboardButton(text="👥 Аккаунты"),
         KeyboardButton(text="🌐 Сменить VPN"),
-        KeyboardButton(text="🎭 Пранки и сбои"),
     )
     builder.row(
-        KeyboardButton(text="🔒 Безопасность"),
+        KeyboardButton(text="📊 Интерактивный виджет"),
         KeyboardButton(text="🚨 СБРОСИТЬ ВСЁ"),
     )
     return builder.as_markup(resize_keyboard=True, is_persistent=True)
@@ -90,16 +88,20 @@ def get_main_menu_keyboard() -> InlineKeyboardMarkup:
         InlineKeyboardButton(text="📸 Скриншот", callback_data="menu_screen"),
     )
     builder.row(
-        InlineKeyboardButton(text="🚀 Antigravity", callback_data="menu_antigravity"),
-        InlineKeyboardButton(text="📈 Квоты", callback_data="quota:view"),
-    )
-    builder.row(
-        InlineKeyboardButton(text="👥 Аккаунты", callback_data="acc:list:"),
-        InlineKeyboardButton(text="🔁 Авто-ротация", callback_data="autorot:toggle"),
-    )
-    builder.row(
-        InlineKeyboardButton(text="🔊 Звук", callback_data="menu_audio"),
+        InlineKeyboardButton(text="💡 Подсветка стола", callback_data="menu_light"),
         InlineKeyboardButton(text="🖥️ Экран и питание", callback_data="menu_power"),
+    )
+    builder.row(
+        InlineKeyboardButton(text="🚀 Antigravity", callback_data="menu_antigravity"),
+        InlineKeyboardButton(text="🤖 OpenCode", callback_data="menu_opencode"),
+    )
+    builder.row(
+        InlineKeyboardButton(text="📈 Квоты", callback_data="quota:view"),
+        InlineKeyboardButton(text="👥 Аккаунты", callback_data="acc:list:"),
+    )
+    builder.row(
+        InlineKeyboardButton(text="🔁 Авто-ротация", callback_data="autorot:toggle"),
+        InlineKeyboardButton(text="🔊 Звук", callback_data="menu_audio"),
     )
     builder.row(
         InlineKeyboardButton(text="🌐 Сменить VPN", callback_data="menu_vpn"),
@@ -195,8 +197,9 @@ def get_accounts_keyboard(
         )
         in_cooldown = (str(acc.status).lower() == "cooldown") or bool(acc.cooldown_until)
 
-        icon = "✅" if is_active else ("⏳" if in_cooldown else "⚪")
-        btn_text = f"{icon} {acc.email}"
+        icon = "✅" if is_active else ("🛡️" if getattr(acc, "is_reserve", False) else ("⏳" if in_cooldown else "⚪"))
+        reserve_tag = " [запас]" if getattr(acc, "is_reserve", False) else ""
+        btn_text = f"{icon} {acc.email}{reserve_tag}"
 
         raw_id = acc.id if acc.id else acc.email
         if not raw_id or len(raw_id.encode("utf-8")) > 50:
@@ -221,10 +224,11 @@ def get_accounts_keyboard(
         )
 
     builder.row(
-        InlineKeyboardButton(text="📈 Обзор квот", callback_data=QuotaCallback(action="view").pack()),
+        InlineKeyboardButton(text="📥 Захватить текущий", callback_data=AccountCallback(action="capture", account_id="current").pack()),
         InlineKeyboardButton(text="🔄 Обновить", callback_data=AccountCallback(action="refresh", account_id="all").pack()),
     )
     builder.row(
+        InlineKeyboardButton(text="📈 Обзор квот", callback_data=QuotaCallback(action="view").pack()),
         InlineKeyboardButton(text="⬅️ Главное меню", callback_data="menu_main"),
     )
     return builder.as_markup()
@@ -249,6 +253,136 @@ def get_quota_keyboard(autorot_enabled: Optional[bool] = None) -> InlineKeyboard
         )
     builder.row(
         InlineKeyboardButton(text="⬅️ Главное меню", callback_data="menu_main"),
+    )
+    return builder.as_markup()
+
+
+# ----------------- Inline Keyboards: Подсветка стола (LED Strip) -----------------
+
+def get_light_keyboard(
+    status: Optional[Dict[str, Any]] = None,
+    openrgb_auto_off: Optional[bool] = None,
+) -> InlineKeyboardMarkup:
+    """
+    Клавиатура управления светодиодной лентой стола: питание, динамические режимы
+    (Радуга, Светомузыка, Дыхание, Камин, Ambilight) и популярные пресеты освещения.
+    """
+    builder = InlineKeyboardBuilder()
+
+    is_ambilight = bool(status and status.get("ambilight"))
+    is_strip_off = bool(status and status.get("strip_off"))
+    raw_mode = (status.get("mode", "") if status else "").lower()
+    active_mode = "ambilight" if is_ambilight else raw_mode
+
+    cur_color = status.get("color") if status else None
+
+    # 1. Питание и статус
+    if is_strip_off:
+        pwr_text = "🟢 Включить подсветку"
+    else:
+        pwr_text = "🔴 Выключить подсветку"
+
+    builder.row(
+        InlineKeyboardButton(text=pwr_text, callback_data="light_toggle_power"),
+        InlineKeyboardButton(text="🔄 Обновить", callback_data="menu_light"),
+    )
+
+    # 2. Динамические режимы (Радуга, Светомузыка, Дыхание, Камин, Ambilight)
+    def _mode_btn(label: str, emoji: str, mode_keys: tuple) -> str:
+        if not is_strip_off and active_mode in mode_keys:
+            return f"✅ {emoji} {label}"
+        return f"{emoji} {label}"
+
+    rainbow_label = _mode_btn("Радуга", "🌈", ("rainbow",))
+    load_label = _mode_btn("Нагрузка ПК", "⚡", ("load", "pc_load", "cpu", "system"))
+    audio_label = _mode_btn("Светомузыка", "🎵", ("audio", "music"))
+    breathe_label = _mode_btn("Дыхание", "🌬️", ("breathe",))
+    fire_label = _mode_btn("Камин", "🔥", ("fire", "candle"))
+    ambilight_label = _mode_btn("Ambilight (Экран)", "🖥️", ("ambilight",))
+
+    builder.row(
+        InlineKeyboardButton(text=load_label, callback_data="light_mode_load"),
+        InlineKeyboardButton(text=rainbow_label, callback_data="light_mode_rainbow"),
+    )
+    builder.row(
+        InlineKeyboardButton(text=audio_label, callback_data="light_mode_audio"),
+        InlineKeyboardButton(text=breathe_label, callback_data="light_mode_breathe"),
+    )
+    builder.row(
+        InlineKeyboardButton(text=fire_label, callback_data="light_mode_fire"),
+        InlineKeyboardButton(text=ambilight_label, callback_data="light_mode_ambilight"),
+    )
+
+    # 3. Популярные пресеты и оттенки (Теплый 2200K, Нейтральный 4000K, Cyberpunk, Океан, Закат, Изумруд, Рубин)
+    def _preset_btn(label: str, emoji: str, preset_name: str, rgb: tuple) -> str:
+        if not is_strip_off and (active_mode in (preset_name, f"{preset_name}_white") or (active_mode in ("static", "") and cur_color == rgb)):
+            return f"✅ {emoji} {label}"
+        return f"{emoji} {label}"
+
+    c_warm = (255, 147, 41)
+    c_neutral = (255, 214, 170)
+    c_cyberpunk = (180, 0, 255)
+    c_ocean = (0, 150, 255)
+    c_sunset = (255, 75, 10)
+    c_emerald = (10, 255, 80)
+    c_crimson = (255, 10, 40)
+
+    builder.row(
+        InlineKeyboardButton(
+            text=_preset_btn("Тёплый 2200K", "🛋️", "warm", c_warm),
+            callback_data="light_preset_warm",
+        ),
+        InlineKeyboardButton(
+            text=_preset_btn("Нейтральный 4000K", "💡", "neutral", c_neutral),
+            callback_data="light_preset_neutral",
+        ),
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text=_preset_btn("Cyberpunk", "🔮", "cyberpunk", c_cyberpunk),
+            callback_data="light_preset_cyberpunk",
+        ),
+        InlineKeyboardButton(
+            text=_preset_btn("Океан", "🌊", "ocean", c_ocean),
+            callback_data="light_preset_ocean",
+        ),
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text=_preset_btn("Закат", "🌅", "sunset", c_sunset),
+            callback_data="light_preset_sunset",
+        ),
+        InlineKeyboardButton(
+            text=_preset_btn("Изумруд", "💎", "emerald", c_emerald),
+            callback_data="light_preset_emerald",
+        ),
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text=_preset_btn("Рубин", "🔴", "crimson", c_crimson),
+            callback_data="light_preset_crimson",
+        ),
+    )
+
+    # 3.1 Подсветка ПК (OpenRGB)
+    if openrgb_auto_off is None:
+        try:
+            from src.services import openrgb_service
+            openrgb_auto_off = openrgb_service.is_openrgb_auto_off_enabled()
+        except Exception:
+            openrgb_auto_off = True
+
+    auto_off_label = "🌙 Авто-выкл OpenRGB: ВКЛ" if openrgb_auto_off else "🌙 Авто-выкл OpenRGB: ВЫКЛ"
+    builder.row(
+        InlineKeyboardButton(text="🌑 Выкл. подсветку ПК (OpenRGB)", callback_data="openrgb_off"),
+    )
+    builder.row(
+        InlineKeyboardButton(text=auto_off_label, callback_data="openrgb_toggle_auto_off"),
+    )
+
+    # 4. Навигация
+    builder.row(
+        InlineKeyboardButton(text="◀️ Назад в меню", callback_data="menu_main"),
     )
     return builder.as_markup()
 
@@ -478,13 +612,22 @@ def format_quota_message(
         other_accounts = [a for a in accounts if not (active_email and a.email.lower() == active_email.lower())]
         if other_accounts:
             lines.append("👥 *В резерве:*")
+            current_len = sum(len(line) + 1 for line in lines)
+            footer = "💡 _Для выбора профиля нажмите кнопку ниже_"
+            trunc_suffix = "...[Список аккаунтов сокращен для Telegram]"
+            max_len = 4000 - len(footer) - len(trunc_suffix) - 10
             for a in other_accounts:
                 in_cool = (str(a.status).lower() == "cooldown") or bool(a.cooldown_until)
                 if in_cool:
                     _, time_str = format_cooldown_timer(a.cooldown_until)
-                    lines.append(f"• ⏳ `{a.email}` ({_short_time(time_str)})")
+                    entry = f"• ⏳ `{a.email}` ({_short_time(time_str)})"
                 else:
-                    lines.append(f"• ⚪ `{a.email}`")
+                    entry = f"• ⚪ `{a.email}`"
+                if current_len + len(entry) + 1 > max_len:
+                    lines.append(trunc_suffix)
+                    break
+                lines.append(entry)
+                current_len += len(entry) + 1
             lines.append("")
 
     lines.append("💡 _Для выбора профиля нажмите кнопку ниже_")
@@ -504,3 +647,38 @@ def get_completed_task_keyboard(cascade_id: str = "") -> InlineKeyboardMarkup:
 def get_disconnected_menu_keyboard() -> InlineKeyboardMarkup:
     """Клавиатура при отключенной среде (совместимость)."""
     return get_antigravity_keyboard(is_running=False)
+
+
+def get_opencode_keyboard(is_running: bool) -> InlineKeyboardMarkup:
+    """Inline-меню OpenCode: статус, включение, выключение, перезапуск."""
+    builder = InlineKeyboardBuilder()
+    if is_running:
+        builder.row(
+            InlineKeyboardButton(
+                text="⏹️ Выключить OpenCode",
+                callback_data="opencode:stop",
+            ),
+            InlineKeyboardButton(
+                text="🔄 Перезапустить",
+                callback_data="opencode:restart",
+            ),
+        )
+    else:
+        builder.row(
+            InlineKeyboardButton(
+                text="▶️ Включить OpenCode",
+                callback_data="opencode:launch",
+            ),
+        )
+
+    builder.row(
+        InlineKeyboardButton(
+            text="📊 Обновить статус",
+            callback_data="opencode:status",
+        ),
+        InlineKeyboardButton(
+            text="🔙 В меню",
+            callback_data="menu_main",
+        ),
+    )
+    return builder.as_markup()
