@@ -2005,7 +2005,7 @@
 
   function initSwaPersonalization() {
     const KEY = 'swa_ui_prefs';
-    let prefs = { themeMode: 'system', accent: '#10b981', glass: false, ambient: true, blur: 12, navPos: 'top', motion: 'full' };
+    let prefs = { themeMode: 'system', accent: '#10b981', glass: false, ambient: true, blur: 12, navPos: 'top', motion: 'full', snow: true };
     try {
       const saved = JSON.parse(localStorage.getItem(KEY) || 'null');
       if (saved && typeof saved === 'object') prefs = { ...prefs, ...saved };
@@ -2039,7 +2039,12 @@
       if ($('#swa-blur-val')) $('#swa-blur-val').textContent = `${prefs.blur ?? 12}px`;
       setSwitchState($('#switch-swa-glass'), Boolean(prefs.glass));
       setSwitchState($('#switch-swa-ambient'), Boolean(prefs.ambient));
+      setSwitchState($('#switch-swa-snow'), Boolean(prefs.snow));
       $$('.swatch-btn').forEach((b) => b.classList.toggle('is-active', b.dataset.accent === prefs.accent));
+      const snowActive = Boolean(prefs.snow) && prefs.motion !== 'off';
+      if (window.SwaSnow && typeof window.SwaSnow.setEnabled === 'function') {
+        window.SwaSnow.setEnabled(snowActive);
+      }
     };
 
     $('#swa-theme-mode')?.addEventListener('change', (e) => { prefs.themeMode = e.target.value; savePrefs(); applyAll(); });
@@ -2049,6 +2054,7 @@
     $$('.swatch-btn').forEach((b) => b.addEventListener('click', () => { prefs.accent = b.dataset.accent; savePrefs(); applyAll(); }));
     $('#switch-swa-glass')?.addEventListener('click', () => { prefs.glass = !prefs.glass; savePrefs(); applyAll(); });
     $('#switch-swa-ambient')?.addEventListener('click', () => { prefs.ambient = !prefs.ambient; savePrefs(); applyAll(); });
+    $('#switch-swa-snow')?.addEventListener('click', () => { prefs.snow = !prefs.snow; savePrefs(); applyAll(); });
     $('#swa-blur-range')?.addEventListener('input', (e) => { prefs.blur = Number(e.target.value); savePrefs(); applyAll(); });
 
     applyAll();
