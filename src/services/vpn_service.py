@@ -20,6 +20,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import psutil
 
+# Import proxy service to manage ciadpi when VPN state changes
+from src.services.proxy_service import stop_local_proxy, start_local_proxy, is_proxy_port_open, get_local_proxy_url
+
 try:
     import win32gui
     import win32process
@@ -53,7 +56,11 @@ IP_ADAPTER_ADDRESSES._fields_ = [
 ]
 
 try:
-    from src.config import config
+    from src.core.config import settings as _settings
+    class _ConfigAdapter:
+        AMNEZIA_EXE_PATH = _settings.amnezia_exe_path
+        VPN_INTERFACE_KEYWORDS = _settings.vpn_interface_keywords
+    config = _ConfigAdapter()
 except ImportError:
     class _FallbackConfig:
         AMNEZIA_EXE_PATH = r"C:\Program Files\AmneziaVPN\AmneziaVPN.exe"
@@ -298,28 +305,42 @@ class VPNService:
 
     def _find_amnezia_window(self) -> Optional[int]:
         """
-        Discovers AmneziaVPN window handle (HWND).
-        Binds to the interactive desktop inside a clean worker thread to bypass Win32 ERROR_BUSY (170)
-        when called from threads where COM or windows are already initialized.
+        Discovers AmneziaVPN main window handle (HWND), including tray-minimized/hidden windows.
+        Filters out tiny 0x0 helper windows so coordinates always target the real UI window.
         """
         def _do_find() -> Optional[int]:
-            found_hwnd = None
+            visible_hwnd = None
+            hidden_hwnd = None
             if HAS_PYWIN32:
                 def enum_cb(hwnd: int, extra: Any):
-                    nonlocal found_hwnd
-                    if win32gui.IsWindowVisible(hwnd):
-                        title = win32gui.GetWindowText(hwnd)
-                        if "amnezia" in title.lower():
-                            found_hwnd = hwnd
-                            return False
+                    nonlocal visible_hwnd, hidden_hwnd
+                    if not win32gui.IsWindow(hwnd):
+                        return True
+                    title = win32gui.GetWindowText(hwnd) or ""
+                    is_amnezia = "amnezia" in title.lower()
+                    if not is_amnezia:
                         try:
                             _, pid = win32process.GetWindowThreadProcessId(hwnd)
                             p = psutil.Process(pid)
-                            if "amnezia" in p.name().lower():
-                                found_hwnd = hwnd
-                                return False
+                            if "amnezia" in p.name().lower() and "service" not in p.name().lower():
+                                is_amnezia = True
                         except Exception:
                             pass
+                    if not is_amnezia:
+                        return True
+                    try:
+                        rect = win32gui.GetWindowRect(hwnd)
+                        w = rect[2] - rect[0]
+                        h = rect[3] - rect[1]
+                        if w < 220 or h < 300:
+                            return True
+                    except Exception:
+                        pass
+                    if win32gui.IsWindowVisible(hwnd):
+                        visible_hwnd = hwnd
+                        return False
+                    if not hidden_hwnd:
+                        hidden_hwnd = hwnd
                     return True
 
                 try:
@@ -327,6 +348,7 @@ class VPNService:
                 except Exception:
                     pass
 
+            found_hwnd = visible_hwnd or hidden_hwnd
             if not found_hwnd:
                 user32 = ctypes.windll.user32
                 hwnd = user32.FindWindowW(None, "AmneziaVPN")
@@ -344,18 +366,21 @@ class VPNService:
             return None
 
     def _bring_window_to_front(self, hwnd: int) -> bool:
-        """Restores and brings the target window to foreground in the interactive desktop."""
+        """Restores (even from tray) and brings the target window to foreground in the interactive desktop."""
         def _do_bring():
             user32 = ctypes.windll.user32
+            SW_SHOW = 5
             SW_RESTORE = 9
             VK_MENU = 0x12
             KEYEVENTF_KEYUP = 0x0002
             try:
+                user32.ShowWindow(hwnd, SW_SHOW)
                 user32.ShowWindow(hwnd, SW_RESTORE)
-                time.sleep(0.1)
+                time.sleep(0.15)
                 user32.keybd_event(VK_MENU, 0, 0, 0)
                 user32.SetForegroundWindow(hwnd)
                 user32.keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0)
+                time.sleep(0.15)
                 return True
             except Exception as exc:
                 logger.error("Error setting foreground window: %s", exc)
@@ -506,7 +531,10 @@ class VPNService:
             if not hwnd:
                 return False
             self._bring_window_to_front(hwnd)
-            self._click_rel(hwnd, 198, 340, delay_after=1.2)
+            if not self._click_uia_element(hwnd, ["отключиться", "отключить", "disconnect"]):
+                self._click_rel(hwnd, 198, 340, delay_after=1.2, scale_w=396, scale_h=660)
+            else:
+                time.sleep(1.2)
             return True
 
         try:
@@ -584,6 +612,7 @@ class VPNService:
         """
         Connects to Amnezia VPN ('Сервер 1').
         Strictly disconnects Happ first to avoid routing conflict.
+        Automatically stops local ciadpi proxy so all traffic goes through VPN tunnel.
         """
         old_info = self.query_public_ip_sync(timeout=2.0)
         old_ip = old_info.get("ip", "Unknown")
@@ -598,6 +627,16 @@ class VPNService:
         res = self._switch_amnezia_to_server_1()
         res["provider"] = "amnezia"
         res["server_name"] = "Сервер 1"
+
+        # 2. Stop local ciadpi proxy so all traffic goes through VPN tunnel (tun2)
+        # This ensures "ни один байт антигравити не уходит за приделы впн"
+        logger.info("Amnezia VPN connected. Stopping local ciadpi proxy...")
+        proxy_stopped = stop_local_proxy()
+        if proxy_stopped:
+            logger.info("Local ciadpi proxy stopped. All Antigravity traffic now via VPN tunnel.")
+        else:
+            logger.warning("Failed to stop local ciadpi proxy - it may still be running.")
+
         return res
 
     def disconnect_all_vpns_sync(self) -> Dict[str, Any]:
@@ -632,19 +671,85 @@ class VPNService:
     async def disconnect_all_vpns_async(self) -> Dict[str, Any]:
         return await asyncio.to_thread(self.disconnect_all_vpns_sync)
 
-    def _click_rel(self, hwnd: int, rx: int, ry: int, delay_after: float = 0.3) -> None:
-        """Clicks relative client coordinates inside the target window on the interactive desktop."""
+    def _click_uia_element(self, hwnd: int, keywords: List[str]) -> bool:
+        """Attempts to locate a button/element by UIA Name inside hwnd and click its exact center."""
+        if sys.platform != "win32":
+            return False
+        kw_json = json.dumps([k.lower() for k in keywords], ensure_ascii=False)
+        ps_script = f"""
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+$hwnd = [IntPtr]{int(hwnd)}
+$root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+if (-not $root) {{ exit 1 }}
+$kws = '{kw_json}' | ConvertFrom-Json
+$all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+foreach ($el in $all) {{
+    $name = ($el.Current.Name + '').ToLowerInvariant()
+    if (-not $name) {{ continue }}
+    foreach ($k in $kws) {{
+        if ($name -eq $k -or $name.Contains($k)) {{
+            $r = $el.Current.BoundingRectangle
+            if ($r.Width -gt 4 -and $r.Height -gt 4) {{
+                $cx = [int]($r.Left + $r.Width / 2)
+                $cy = [int]($r.Top + $r.Height / 2)
+                Write-Output "UIA_HIT $cx $cy"
+                exit 0
+            }}
+        }}
+    }}
+}}
+exit 2
+"""
+        try:
+            res = subprocess.run(
+                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
+                capture_output=True,
+                text=True,
+                timeout=4,
+                creationflags=0x08000000,
+            )
+            for ln in (res.stdout or "").splitlines():
+                if ln.startswith("UIA_HIT "):
+                    parts = ln.split()
+                    if len(parts) == 3:
+                        cx, cy = int(parts[1]), int(parts[2])
+                        user32 = ctypes.windll.user32
+                        user32.SetCursorPos(cx, cy)
+                        time.sleep(0.04)
+                        user32.mouse_event(0x0002, 0, 0, 0, 0)
+                        time.sleep(0.04)
+                        user32.mouse_event(0x0004, 0, 0, 0, 0)
+                        return True
+        except Exception as exc:
+            logger.debug("UIA click attempt failed: %s", exc)
+        return False
+
+    def _click_rel(
+        self,
+        hwnd: int,
+        rx: int,
+        ry: int,
+        delay_after: float = 0.3,
+        scale_w: Optional[int] = None,
+        scale_h: Optional[int] = None,
+    ) -> None:
+        """Clicks relative window coordinates (proportionally scaled if base dimensions given) inside target window."""
         def _do_click():
             if not HAS_PYWIN32:
                 return
             rect = win32gui.GetWindowRect(hwnd)
-            ax = rect[0] + rx
-            ay = rect[1] + ry
+            w = rect[2] - rect[0]
+            h = rect[3] - rect[1]
+            tx = int(round(rx * w / scale_w)) if (scale_w and w > 0) else rx
+            ty = int(round(ry * h / scale_h)) if (scale_h and h > 0) else ry
+            ax = rect[0] + tx
+            ay = rect[1] + ty
             user32 = ctypes.windll.user32
             user32.SetCursorPos(ax, ay)
-            time.sleep(0.04)
+            time.sleep(0.05)
             user32.mouse_event(0x0002, 0, 0, 0, 0)  # MOUSEEVENTF_LEFTDOWN
-            time.sleep(0.04)
+            time.sleep(0.05)
             user32.mouse_event(0x0004, 0, 0, 0, 0)  # MOUSEEVENTF_LEFTUP
             time.sleep(delay_after)
 
@@ -702,20 +807,40 @@ class VPNService:
             is_connected, _ = self.detect_vpn_interface()
             if is_connected:
                 logger.info("Amnezia is connected. Temporarily disconnecting to set server 1...")
-                self._click_rel(hwnd, 198, 340, delay_after=1.2)
+                if not self._click_uia_element(hwnd, ["отключиться", "отключить", "disconnect"]):
+                    self._click_rel(hwnd, 198, 340, delay_after=1.2, scale_w=396, scale_h=660)
+                else:
+                    time.sleep(1.2)
 
-            # Open server list sheet (click card at 202, 551)
-            self._click_rel(hwnd, 202, 551, delay_after=0.5)
+            # Open server list sheet
+            self._click_rel(hwnd, 202, 551, delay_after=0.5, scale_w=396, scale_h=660)
 
-            # Click 'Сервер 1' row
-            self._click_rel(hwnd, 150, 407, delay_after=0.5)
+            # Click 'Сервер 1' row via UIA or scaled fallback
+            if not self._click_uia_element(hwnd, ["сервер 1", "server 1"]):
+                self._click_rel(hwnd, 150, 407, delay_after=0.5, scale_w=396, scale_h=660)
+            else:
+                time.sleep(0.5)
 
-            # Dismiss sheet
-            self._click_rel(hwnd, 200, 60, delay_after=0.3)
+            # Dismiss sheet cleanly via Escape
+            user32.keybd_event(0x1B, 0, 0, 0)
+            time.sleep(0.04)
+            user32.keybd_event(0x1B, 0, 2, 0)
+            time.sleep(0.3)
 
-            # Reconnect: click big circle at (198, 340)
+            # Reconnect: try UIA 'Подключиться'/'Connect', fallback to scaled center of main circle
             logger.info("Connecting to Amnezia Сервер 1...")
-            self._click_rel(hwnd, 198, 340, delay_after=3.5)
+            if not self._click_uia_element(hwnd, ["подключиться", "подключить", "connect"]):
+                self._click_rel(hwnd, 198, 340, delay_after=0.2, scale_w=396, scale_h=660)
+            time.sleep(3.5)
+
+            # Verify; if still disconnected, retry with Space (Amnezia default focused button)
+            conn_now, _ = self.detect_vpn_interface()
+            if not conn_now:
+                self._bring_window_to_front(hwnd)
+                user32.keybd_event(0x20, 0, 0, 0)
+                time.sleep(0.05)
+                user32.keybd_event(0x20, 0, 2, 0)
+                time.sleep(2.5)
             return True, None
 
         try:
@@ -802,6 +927,150 @@ class VPNService:
             "amnezia_running": procs["any_running"],
         }
 
+    def _tcp_ping_ms(self, host: str, port: int, timeout: float = 1.2) -> Optional[int]:
+        if not host or not port:
+            return None
+        t0 = time.monotonic()
+        try:
+            with socket.create_connection((host, int(port)), timeout=timeout):
+                return max(1, int((time.monotonic() - t0) * 1000))
+        except Exception:
+            return None
+
+    def scan_vpn_servers_sync(self, check_ping: bool = True) -> Dict[str, Any]:
+        """Ищет установленные AmneziaVPN и Happ, их конфиги/серверы и проверяет пинг."""
+        from pathlib import Path
+        import json as _json
+        import urllib.parse as _up
+
+        amnezia_exe = None
+        for cand in [
+            self.exe_path,
+            r"C:\Program Files\AmneziaVPN\AmneziaVPN.exe",
+            os.path.expandvars(r"%LOCALAPPDATA%\Programs\AmneziaVPN\AmneziaVPN.exe"),
+        ]:
+            if cand and os.path.isfile(cand):
+                amnezia_exe = cand
+                break
+
+        happ_exe = None
+        for cand in [
+            r"C:\Program Files\FlyFrogLLC\Happ\Happ.exe",
+            os.path.expandvars(r"%LOCALAPPDATA%\Programs\Happ\Happ.exe"),
+            os.path.expandvars(r"%LOCALAPPDATA%\FlyFrogLLC\Happ\Happ.exe"),
+        ]:
+            if cand and os.path.isfile(cand):
+                happ_exe = cand
+                break
+
+        amnezia_servers: List[Dict[str, Any]] = []
+        happ_servers: List[Dict[str, Any]] = []
+
+        # 1. AmneziaVPN configs
+        amz_roots = [
+            Path(os.path.expandvars(r"%APPDATA%\AmneziaVPN.ORG\AmneziaVPN")),
+            Path(os.path.expandvars(r"%APPDATA%\AmneziaVPN")),
+            Path(os.path.expandvars(r"%LOCALAPPDATA%\AmneziaVPN")),
+        ]
+        seen_amz = set()
+        for root in amz_roots:
+            if not root.is_dir():
+                continue
+            for jf in root.rglob("*.json"):
+                try:
+                    data = _json.loads(jf.read_text(encoding="utf-8", errors="ignore"))
+                    items = data if isinstance(data, list) else (data.get("servers") if isinstance(data, dict) else [])
+                    if not isinstance(items, list):
+                        continue
+                    for idx, srv in enumerate(items):
+                        if not isinstance(srv, dict):
+                            continue
+                        host = str(srv.get("hostName") or srv.get("host") or srv.get("ip") or "").strip()
+                        port = int(srv.get("port") or 51820) if str(srv.get("port") or "").isdigit() else 51820
+                        name = str(srv.get("description") or srv.get("name") or host or f"Amnezia #{idx+1}").strip()
+                        key = f"{name}|{host}|{port}"
+                        if key in seen_amz or (not host and not name):
+                            continue
+                        seen_amz.add(key)
+                        lat = self._tcp_ping_ms(host, port) if (check_ping and host) else None
+                        amnezia_servers.append({
+                            "id": f"amz_{len(amnezia_servers)}",
+                            "name": name,
+                            "host": host or "local",
+                            "port": port,
+                            "latency_ms": lat,
+                            "reachable": lat is not None if host else True,
+                        })
+                except Exception:
+                    pass
+
+        if not amnezia_servers:
+            amnezia_servers.append({
+                "id": "amz_default",
+                "name": "Amnezia (Сервер 1)",
+                "host": "профиль по умолчанию",
+                "port": 0,
+                "latency_ms": None,
+                "reachable": bool(amnezia_exe),
+            })
+
+        # 2. Happ configs
+        happ_roots = [
+            Path(os.path.expandvars(r"%APPDATA%\Happ")),
+            Path(os.path.expandvars(r"%LOCALAPPDATA%\Happ")),
+            Path(os.path.expandvars(r"%APPDATA%\FlyFrogLLC\Happ")),
+            Path(os.path.expandvars(r"%LOCALAPPDATA%\FlyFrogLLC\Happ")),
+        ]
+        seen_happ = set()
+        for root in happ_roots:
+            if not root.is_dir():
+                continue
+            for fp in list(root.rglob("*.json")) + list(root.rglob("*.txt")):
+                try:
+                    txt = fp.read_text(encoding="utf-8", errors="ignore")
+                    for m in re.finditer(r"(?:vless|vmess|trojan|ss)://[^\s\"'<>]+", txt):
+                        uri = m.group(0)
+                        parsed = _up.urlparse(uri)
+                        host = parsed.hostname or ""
+                        port = parsed.port or 443
+                        name = _up.unquote(parsed.fragment or "") or host or "Happ Server"
+                        key = f"{name}|{host}|{port}"
+                        if not host or key in seen_happ:
+                            continue
+                        seen_happ.add(key)
+                        lat = self._tcp_ping_ms(host, port) if check_ping else None
+                        happ_servers.append({
+                            "id": f"happ_{len(happ_servers)}",
+                            "name": name,
+                            "host": host,
+                            "port": port,
+                            "latency_ms": lat,
+                            "reachable": lat is not None,
+                        })
+                except Exception:
+                    pass
+
+        if not happ_servers:
+            happ_servers.append({
+                "id": "happ_default",
+                "name": "Happ (антигравити / Xray)",
+                "host": "профиль по умолчанию",
+                "port": 0,
+                "latency_ms": None,
+                "reachable": bool(happ_exe),
+            })
+
+        return {
+            "success": True,
+            "amnezia_installed": bool(amnezia_exe),
+            "happ_installed": bool(happ_exe),
+            "amnezia": amnezia_servers[:20],
+            "happ": happ_servers[:20],
+        }
+
+    async def scan_vpn_servers_async(self, check_ping: bool = True) -> Dict[str, Any]:
+        return await asyncio.to_thread(self.scan_vpn_servers_sync, check_ping)
+
     async def get_vpn_info_async(self) -> Dict[str, Any]:
         """Asynchronously aggregates complete VPN and network telemetry."""
         is_connected, iface_name = self.detect_vpn_interface()
@@ -818,6 +1087,150 @@ class VPNService:
             "country": ip_info.get("country", "Unknown"),
             "amnezia_running": procs["any_running"],
         }
+
+    def _tcp_ping_ms(self, host: str, port: int, timeout: float = 1.2) -> Optional[int]:
+        if not host or not port:
+            return None
+        t0 = time.monotonic()
+        try:
+            with socket.create_connection((host, int(port)), timeout=timeout):
+                return max(1, int((time.monotonic() - t0) * 1000))
+        except Exception:
+            return None
+
+    def scan_vpn_servers_sync(self, check_ping: bool = True) -> Dict[str, Any]:
+        """Ищет установленные AmneziaVPN и Happ, их конфиги/серверы и проверяет пинг."""
+        from pathlib import Path
+        import json as _json
+        import urllib.parse as _up
+
+        amnezia_exe = None
+        for cand in [
+            self.exe_path,
+            r"C:\Program Files\AmneziaVPN\AmneziaVPN.exe",
+            os.path.expandvars(r"%LOCALAPPDATA%\Programs\AmneziaVPN\AmneziaVPN.exe"),
+        ]:
+            if cand and os.path.isfile(cand):
+                amnezia_exe = cand
+                break
+
+        happ_exe = None
+        for cand in [
+            r"C:\Program Files\FlyFrogLLC\Happ\Happ.exe",
+            os.path.expandvars(r"%LOCALAPPDATA%\Programs\Happ\Happ.exe"),
+            os.path.expandvars(r"%LOCALAPPDATA%\FlyFrogLLC\Happ\Happ.exe"),
+        ]:
+            if cand and os.path.isfile(cand):
+                happ_exe = cand
+                break
+
+        amnezia_servers: List[Dict[str, Any]] = []
+        happ_servers: List[Dict[str, Any]] = []
+
+        # 1. AmneziaVPN configs
+        amz_roots = [
+            Path(os.path.expandvars(r"%APPDATA%\AmneziaVPN.ORG\AmneziaVPN")),
+            Path(os.path.expandvars(r"%APPDATA%\AmneziaVPN")),
+            Path(os.path.expandvars(r"%LOCALAPPDATA%\AmneziaVPN")),
+        ]
+        seen_amz = set()
+        for root in amz_roots:
+            if not root.is_dir():
+                continue
+            for jf in root.rglob("*.json"):
+                try:
+                    data = _json.loads(jf.read_text(encoding="utf-8", errors="ignore"))
+                    items = data if isinstance(data, list) else (data.get("servers") if isinstance(data, dict) else [])
+                    if not isinstance(items, list):
+                        continue
+                    for idx, srv in enumerate(items):
+                        if not isinstance(srv, dict):
+                            continue
+                        host = str(srv.get("hostName") or srv.get("host") or srv.get("ip") or "").strip()
+                        port = int(srv.get("port") or 51820) if str(srv.get("port") or "").isdigit() else 51820
+                        name = str(srv.get("description") or srv.get("name") or host or f"Amnezia #{idx+1}").strip()
+                        key = f"{name}|{host}|{port}"
+                        if key in seen_amz or (not host and not name):
+                            continue
+                        seen_amz.add(key)
+                        lat = self._tcp_ping_ms(host, port) if (check_ping and host) else None
+                        amnezia_servers.append({
+                            "id": f"amz_{len(amnezia_servers)}",
+                            "name": name,
+                            "host": host or "local",
+                            "port": port,
+                            "latency_ms": lat,
+                            "reachable": lat is not None if host else True,
+                        })
+                except Exception:
+                    pass
+
+        if not amnezia_servers:
+            amnezia_servers.append({
+                "id": "amz_default",
+                "name": "Amnezia (Сервер 1)",
+                "host": "профиль по умолчанию",
+                "port": 0,
+                "latency_ms": None,
+                "reachable": bool(amnezia_exe),
+            })
+
+        # 2. Happ configs
+        happ_roots = [
+            Path(os.path.expandvars(r"%APPDATA%\Happ")),
+            Path(os.path.expandvars(r"%LOCALAPPDATA%\Happ")),
+            Path(os.path.expandvars(r"%APPDATA%\FlyFrogLLC\Happ")),
+            Path(os.path.expandvars(r"%LOCALAPPDATA%\FlyFrogLLC\Happ")),
+        ]
+        seen_happ = set()
+        for root in happ_roots:
+            if not root.is_dir():
+                continue
+            for fp in list(root.rglob("*.json")) + list(root.rglob("*.txt")):
+                try:
+                    txt = fp.read_text(encoding="utf-8", errors="ignore")
+                    for m in re.finditer(r"(?:vless|vmess|trojan|ss)://[^\s\"'<>]+", txt):
+                        uri = m.group(0)
+                        parsed = _up.urlparse(uri)
+                        host = parsed.hostname or ""
+                        port = parsed.port or 443
+                        name = _up.unquote(parsed.fragment or "") or host or "Happ Server"
+                        key = f"{name}|{host}|{port}"
+                        if not host or key in seen_happ:
+                            continue
+                        seen_happ.add(key)
+                        lat = self._tcp_ping_ms(host, port) if check_ping else None
+                        happ_servers.append({
+                            "id": f"happ_{len(happ_servers)}",
+                            "name": name,
+                            "host": host,
+                            "port": port,
+                            "latency_ms": lat,
+                            "reachable": lat is not None,
+                        })
+                except Exception:
+                    pass
+
+        if not happ_servers:
+            happ_servers.append({
+                "id": "happ_default",
+                "name": "Happ (антигравити / Xray)",
+                "host": "профиль по умолчанию",
+                "port": 0,
+                "latency_ms": None,
+                "reachable": bool(happ_exe),
+            })
+
+        return {
+            "success": True,
+            "amnezia_installed": bool(amnezia_exe),
+            "happ_installed": bool(happ_exe),
+            "amnezia": amnezia_servers[:20],
+            "happ": happ_servers[:20],
+        }
+
+    async def scan_vpn_servers_async(self, check_ping: bool = True) -> Dict[str, Any]:
+        return await asyncio.to_thread(self.scan_vpn_servers_sync, check_ping)
 
 
 # Global singleton instance
@@ -883,4 +1296,7 @@ def disconnect_happ_sync() -> bool:
 
 def disconnect_amnezia_sync() -> bool:
     return vpn_service.disconnect_amnezia_sync()
+
+async def scan_vpn_servers_async(check_ping: bool = True) -> Dict[str, Any]:
+    return await vpn_service.scan_vpn_servers_async(check_ping=check_ping)
 

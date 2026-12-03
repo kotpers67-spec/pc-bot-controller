@@ -371,7 +371,11 @@
       }
       $('#ag-pid-port').textContent = ag.running ? `${ag.pid || '—'} / :${ag.port || '—'}` : '—';
       $('#ag-active-email').textContent = ag.active_email || 'Не определён';
-      $('#ag-autorot-text').textContent = ag.autorot ? 'Включена' : 'Выключена';
+      const autorotEnabled = Boolean(ag.autorot ?? data.autorotate);
+      $('#ag-autorot-text').textContent = autorotEnabled ? 'Включена' : 'Выключена';
+      if (!window.__autorotLockUntil || Date.now() > window.__autorotLockUntil) {
+        setSwitchState($('#switch-autorot'), autorotEnabled);
+      }
 
       // OpenCode
       const oc = data.opencode || {};
@@ -413,7 +417,7 @@
       const data = await apiGet('/api/accounts');
       const accounts = Array.isArray(data) ? data : (data.accounts || []);
       const activeEmail = data.active_email || accounts.find((a) => a.active)?.email || 'Не определён';
-      const autorot = Boolean(data.autorot ?? data.auto_rotation);
+      const autorot = Boolean(data.autorotate ?? data.autorot ?? data.auto_rotation ?? data.enabled);
 
       $('#acc-active-email').textContent = activeEmail;
       $('#acc-count-pill').textContent = `${accounts.length} проф.`;
@@ -477,11 +481,43 @@
     `;
   }
 
+  function formatResetClock(isoStr) {
+    if (!isoStr) return '';
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  }
+
+  function renderQuotaTracker(tracker) {
+    const lineEl = $('#tracker-summary-line');
+    const pillsEl = $('#tracker-stats-pills');
+    const linkEl = $('#tracker-source-link');
+    if (!lineEl || !pillsEl) return;
+    if (!tracker || !tracker.success) {
+      lineEl.textContent = 'Данные трекера OpenTheRank временно недоступны.';
+      pillsEl.innerHTML = '';
+      return;
+    }
+    if (linkEl && tracker.url) linkEl.href = tracker.url;
+    lineEl.textContent = `Последний глобальный сброс: ${tracker.latest_reset_local || tracker.latest_reset_utc || '—'} · Прогноз следующего: ${tracker.predicted_next_local || '—'} (${tracker.predicted_eta || '—'})`;
+    const chips = [
+      `Всего сбросов: ${tracker.resets_count ?? '—'}`,
+      `Медиана цикла: ${tracker.median_gap_days ?? '—'} дн.`,
+      `Макс. пауза: ${tracker.longest_wait_days ?? '—'} дн.`,
+      tracker.live ? 'Источник: Live (OpenTheRank)' : 'Источник: Кэш OpenTheRank',
+    ];
+    if (Array.isArray(tracker.recent_resets) && tracker.recent_resets.length > 0) {
+      chips.push(`Недавние: ${tracker.recent_resets.slice(0, 3).map((r) => r.local || r.utc).join(', ')}`);
+    }
+    pillsEl.innerHTML = chips.map((c) => `<span class="pill-mini mono">${escapeHtml(c)}</span>`).join('');
+  }
+
   async function loadQuotas() {
     const grid = $('#quotas-grid');
     try {
       const data = await apiGet('/api/quotas');
       $('#quotas-updated').textContent = new Date().toLocaleTimeString('ru-RU');
+      renderQuotaTracker(data.tracker);
 
       const models = [];
       if (data.groups && typeof data.groups === 'object' && !Array.isArray(data.groups)) {
@@ -503,7 +539,7 @@
         const text = data.error
           ? `Квоты недоступны: ${data.error}`
           : (data.summary || data.text || 'Нет данных о квотах (проверьте, запущен ли Antigravity).');
-        grid.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1;">${text}</div>`;
+        grid.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1;">${escapeHtml(text)}</div>`;
         return;
       }
 
@@ -513,18 +549,24 @@
         const qWeekObj = m.weekly && typeof m.weekly === 'object' ? m.weekly : null;
         const q5h = q5hObj ? q5hObj.percentage : (m.h5 ?? m.quota_5h ?? m.five_hour ?? m.remaining_5h ?? 100);
         const qWeek = qWeekObj ? qWeekObj.percentage : (m.weekly ?? m.quota_weekly ?? m.week ?? m.remaining_weekly ?? 100);
-        const label5h = q5hObj?.time_left_str ? `Окно 5 часов (${q5hObj.time_left_str})` : 'Окно 5 часов';
-        const labelWeek = qWeekObj?.time_left_str ? `Недельный лимит (${qWeekObj.time_left_str})` : 'Недельный лимит';
+        const reset5h = formatResetClock(q5hObj?.reset_time);
+        const resetWeek = formatResetClock(qWeekObj?.reset_time);
+        const label5h = q5hObj?.time_left_str
+          ? `Окно 5 часов (${q5hObj.time_left_str}${reset5h ? ` · до ${reset5h}` : ''})`
+          : 'Окно 5 часов';
+        const labelWeek = qWeekObj?.time_left_str
+          ? `Недельный лимит (${qWeekObj.time_left_str}${resetWeek ? ` · до ${resetWeek}` : ''})`
+          : 'Недельный лимит';
         return `
           <div class="quota-panel">
-            <h4 class="quota-panel-title">${title}</h4>
+            <h4 class="quota-panel-title">${escapeHtml(title)}</h4>
             ${renderQuotaBar(label5h, q5h)}
             ${renderQuotaBar(labelWeek, qWeek)}
           </div>
         `;
       }).join('');
     } catch (err) {
-      grid.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1;">Не удалось получить квоты: ${err.message}</div>`;
+      grid.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1;">Не удалось получить квоты: ${escapeHtml(err.message)}</div>`;
     }
   }
 
@@ -951,12 +993,14 @@
     $('#switch-autorot')?.addEventListener('click', async (e) => {
       const btn = e.currentTarget;
       const next = !isSwitchChecked(btn);
+      window.__autorotLockUntil = Date.now() + 3000;
       setSwitchState(btn, next);
       try {
         await apiPost('/api/accounts/autorotate', { enabled: next });
         showToast(next ? 'Авто-ротация включена' : 'Авто-ротация выключена');
         loadStatus();
       } catch (err) {
+        window.__autorotLockUntil = 0;
         setSwitchState(btn, !next);
         showToast(`Ошибка: ${err.message}`, 'error');
       }
@@ -1004,12 +1048,39 @@
       });
     });
 
+    const presetBrightnessInput = $('#light-preset-brightness');
+    const presetBrightnessVal = $('#light-preset-brightness-val');
+    let activePresetName = '';
+    let presetBrTimer = null;
+
+    if (presetBrightnessInput && presetBrightnessVal) {
+      const savedBr = Number(localStorage.getItem('light_preset_brightness') || 100);
+      const initBr = Number.isFinite(savedBr) ? Math.max(5, Math.min(100, savedBr)) : 100;
+      presetBrightnessInput.value = String(initBr);
+      presetBrightnessVal.textContent = `${initBr}%`;
+
+      presetBrightnessInput.addEventListener('input', () => {
+        const br = Number(presetBrightnessInput.value || 100);
+        presetBrightnessVal.textContent = `${br}%`;
+        localStorage.setItem('light_preset_brightness', String(br));
+        if (presetBrTimer) clearTimeout(presetBrTimer);
+        presetBrTimer = setTimeout(async () => {
+          const targetPreset = activePresetName || $('.preset-btn.is-selected')?.dataset.lightPreset || 'NEUTRAL_WHITE';
+          try {
+            await apiPost('/api/light/preset', { preset: targetPreset, brightness: br });
+          } catch {}
+        }, 140);
+      });
+    }
+
     $$('[data-light-preset]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const preset = btn.dataset.lightPreset;
+        activePresetName = preset;
+        const br = Number(presetBrightnessInput?.value || 100);
         try {
-          await apiPost('/api/light/preset', { preset });
-          showToast(`Пресет: ${btn.textContent.trim()}`);
+          await apiPost('/api/light/preset', { preset, brightness: br });
+          showToast(`Пресет: ${btn.textContent.trim()} (${br}%)`);
           loadLightStatus();
         } catch (err) {
           showToast(`Ошибка: ${err.message}`, 'error');

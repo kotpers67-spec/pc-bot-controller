@@ -334,6 +334,17 @@
           <div class="quotas-grid" id="quotas-grid">
             <div class="empty-state">Загрузка данных о квотах...</div>
           </div>
+          <div class="divider-line" style="margin: 14px 0;"></div>
+          <div id="quotas-tracker-box" class="recessed-box" style="display:flex; flex-direction:column; gap:10px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+              <div>
+                <div class="recessed-label">Трекер глобальных сбросов лимитов (OpenTheRank)</div>
+                <div class="card-desc" id="tracker-summary-line">Загрузка статистики сбросов...</div>
+              </div>
+              <a id="tracker-source-link" href="https://opentherank.com/antigravity-reset/" target="_blank" rel="noopener noreferrer" class="keycap-btn" style="text-decoration:none; min-height:34px; padding:6px 12px; font-size:0.8rem;">OpenTheRank ↗</a>
+            </div>
+            <div id="tracker-stats-pills" style="display:flex; gap:8px; flex-wrap:wrap;"></div>
+          </div>
         </article>
       </div>
     </section>
@@ -501,6 +512,14 @@
               <span class="swatch" style="background: rgb(255, 10, 40)" aria-hidden="true"></span>
               <span>Рубин</span>
             </button>
+          </div>
+          <div class="divider-line" style="margin: 12px 0;"></div>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+            <label for="light-preset-brightness" class="field-label" style="margin:0;">Яркость пресетов и подсветки ПК</label>
+            <div style="display:flex; align-items:center; gap:10px; flex:1 1 200px; max-width:300px;">
+              <input type="range" id="light-preset-brightness" min="5" max="100" step="5" value="100" style="flex:1; accent-color:var(--accent);">
+              <span class="mono pill-mini" id="light-preset-brightness-val">100%</span>
+            </div>
           </div>
         </article>
 
@@ -943,7 +962,7 @@
 
           <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
             <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; flex:1 1 420px;">
-              <span class="pill-mini mono" id="updater-version-pill">Версия: v1.2.6</span>
+              <span class="pill-mini mono" id="updater-version-pill">Версия: v1.2.7</span>
               <span class="pill-mini mono" id="updater-repo-label" title="Официальный репозиторий обновлений (изменение отключено)">GitHub: kotpers67-spec/pc-bot-controller</span>
               <button type="button" class="keycap-btn" id="btn-check-update" title="Загрузить список релизов и проверить обновления в GitHub">Проверить / Список версий</button>
               <select id="updater-version-select" class="recessed-select mono" style="min-width:170px;" hidden title="Выберите любую версию (новую для обновления или старую для отката)"></select>
