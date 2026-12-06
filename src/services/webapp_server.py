@@ -343,7 +343,11 @@ class WebAppServer:
         if not path.is_file():
             return web.Response(text=fallback_msg, status=404)
         content = await asyncio.to_thread(path.read_text, encoding="utf-8")
-        return web.Response(text=content, content_type="text/html")
+        return web.Response(
+            text=content,
+            content_type="text/html",
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"},
+        )
 
     async def handle_index(self, request: web.Request) -> web.Response:
         desktop_index = _DESKTOP_UI_DIR / "index.html"
@@ -364,7 +368,10 @@ class WebAppServer:
             target = (base / name).resolve()
             if not target.is_relative_to(base) or not target.is_file():
                 return web.Response(text="Not found", status=404)
-            return web.FileResponse(target)
+            return web.FileResponse(
+                target,
+                headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"},
+            )
         except Exception:
             return web.Response(text="Not found", status=404)
 
@@ -377,7 +384,10 @@ class WebAppServer:
             target = (base / tail).resolve()
             if not target.is_relative_to(base) or not target.is_file():
                 return web.Response(text="Not found", status=404)
-            return web.FileResponse(target)
+            return web.FileResponse(
+                target,
+                headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"},
+            )
         except Exception:
             return web.Response(text="Not found", status=404)
 

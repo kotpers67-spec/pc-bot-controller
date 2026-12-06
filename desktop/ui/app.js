@@ -1893,9 +1893,16 @@
     if (!window.ipc && winControls) {
       winControls.style.display = 'none';
     }
-    $('#win-min')?.addEventListener('click', () => sendWin('win_min'));
-    $('#win-max')?.addEventListener('click', () => sendWin('win_max'));
-    $('#win-close')?.addEventListener('click', () => sendWin('win_close'));
+    ['min', 'max', 'close'].forEach((kind) => {
+      const btn = $(`#win-${kind}`);
+      if (!btn) return;
+      btn.addEventListener('mousedown', (e) => e.stopPropagation());
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        sendWin(`win_${kind}`);
+      });
+    });
 
     document.addEventListener('mousedown', (e) => {
       if (e.button !== 0) return;
