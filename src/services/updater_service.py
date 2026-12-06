@@ -17,7 +17,7 @@ import urllib.request
 
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 _STATE_FILE = _PROJECT_ROOT / "data" / "bot_state.json"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.3.1"
 FIXED_GITHUB_REPO = "kotpers67-spec/pc-bot-controller"
 
 
