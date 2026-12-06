@@ -3,8 +3,6 @@
 
   const MAX_FLAKES = 135;
   const BIN_W = 4;
-  const MAX_BTN_PARTICLES = 70;
-  const MAX_BTN_HEIGHT = 8;
   const MAX_GROUND_HEIGHT = 26;
 
   let canvas = null;
@@ -17,9 +15,6 @@
 
   const flakes = [];
   const splashParticles = [];
-  const btnMap = new WeakMap();
-  let visibleButtons = [];
-  let lastBtnScan = 0;
 
   let groundHeights = [];
   let groundParticles = [];
@@ -95,68 +90,6 @@
     }
   }
 
-  function scanVisibleButtons(now) {
-    if (now - lastBtnScan < 260) return;
-    lastBtnScan = now;
-    const candidates = document.querySelectorAll('.keycap-btn, .tab-btn.is-active, .custom-select-trigger');
-    const next = [];
-    for (let i = 0; i < candidates.length; i++) {
-      const el = candidates[i];
-      if (el.offsetParent === null) continue;
-      const rect = el.getBoundingClientRect();
-      if (rect.width < 24 || rect.height < 18) continue;
-      if (rect.bottom < 0 || rect.top > height - 28 || rect.right < 0 || rect.left > width) continue;
-      let store = btnMap.get(el);
-      if (!store || Math.abs(store.w - rect.width) > 4) {
-        const bins = new Array(Math.max(1, Math.floor(rect.width / BIN_W))).fill(0);
-        store = { w: rect.width, bins, particles: [] };
-        btnMap.set(el, store);
-      }
-      next.push({ el, rect, store });
-    }
-    visibleButtons = next;
-  }
-
-  function shakeButtonSnow(el) {
-    const store = btnMap.get(el);
-    if (!store || !store.particles.length) return;
-    const rect = el.getBoundingClientRect();
-    const count = Math.min(store.particles.length, 28);
-    for (let i = 0; i < count; i++) {
-      const p = store.particles[i];
-      splashParticles.push({
-        x: rect.left + p.rx,
-        y: rect.top + p.ry,
-        vx: (Math.random() - 0.5) * 2.2,
-        vy: -0.6 - Math.random() * 1.4,
-        r: p.r,
-        alpha: 0.9,
-      });
-    }
-    store.particles.length = 0;
-    store.bins.fill(0);
-  }
-
-  function addSnowToButton(btnEntry, hitX) {
-    const { rect, store } = btnEntry;
-    if (store.particles.length >= MAX_BTN_PARTICLES) return false;
-    const rx = Math.max(3, Math.min(rect.width - 3, hitX - rect.left));
-    const binIdx = Math.max(0, Math.min(store.bins.length - 1, Math.floor(rx / BIN_W)));
-    const curH = store.bins[binIdx];
-    if (curH >= MAX_BTN_HEIGHT) return false;
-
-    const addH = 0.8 + Math.random() * 0.9;
-    store.bins[binIdx] = Math.min(MAX_BTN_HEIGHT, curH + addH);
-    const ry = -curH + 1.2 + (Math.random() - 0.5) * 1.4;
-    store.particles.push({
-      rx,
-      ry,
-      r: 0.9 + Math.random() * 1.1,
-      alpha: 0.72 + Math.random() * 0.25,
-    });
-    return true;
-  }
-
   function addSnowToGround(x, r, alpha) {
     if (!groundHeights.length) return;
     const idx = Math.max(0, Math.min(groundHeights.length - 1, Math.floor(x / BIN_W)));
@@ -195,23 +128,18 @@
     tractor.x += tractor.speed * tractor.dir;
     tractor.wheelAngle += 0.14 * tractor.dir;
 
-    // Blade position in front of tractor
     const bladeX = tractor.dir === 1 ? tractor.x + 48 : tractor.x - 48;
     const clearLeft = Math.min(bladeX - 6, tractor.dir === 1 ? tractor.x + 28 : bladeX);
     const clearRight = Math.max(bladeX + 6, tractor.dir === 1 ? bladeX : tractor.x - 28);
 
-    // Clear ground bins in front of blade
     const bStart = Math.max(0, Math.floor(clearLeft / BIN_W));
     const bEnd = Math.min(groundHeights.length - 1, Math.ceil(clearRight / BIN_W));
-    let swept = 0;
     for (let i = bStart; i <= bEnd; i++) {
       if (groundHeights[i] > 0) {
-        swept += groundHeights[i];
         groundHeights[i] = 0;
       }
     }
 
-    // Collect swept particles into scoop & toss a few spray flakes
     if (groundParticles.length) {
       const kept = [];
       for (let i = 0; i < groundParticles.length; i++) {
@@ -240,7 +168,6 @@
       groundParticles = kept;
     }
 
-    // Exhaust smoke puffs
     if (Math.random() < 0.18) {
       tractor.smokePuffs.push({
         x: tractor.x + (tractor.dir === 1 ? 18 : -18),
@@ -258,7 +185,6 @@
       if (s.alpha <= 0) tractor.smokePuffs.splice(i, 1);
     }
 
-    // Finish sweep when offscreen
     if ((tractor.dir === 1 && tractor.x > width + 95) || (tractor.dir === -1 && tractor.x < -95)) {
       tractor.active = false;
       tractor.lastSweepTime = now;
@@ -285,7 +211,6 @@
     const light = isLightTheme();
     const baseY = height;
 
-    // Smoke
     for (let i = 0; i < tractor.smokePuffs.length; i++) {
       const s = tractor.smokePuffs[i];
       ctx.beginPath();
@@ -300,7 +225,6 @@
       ctx.scale(-1, 1);
     }
 
-    // Headlight beam
     const grad = ctx.createLinearGradient(28, -14, 78, -6);
     grad.addColorStop(0, 'rgba(254, 240, 138, 0.36)');
     grad.addColorStop(1, 'rgba(254, 240, 138, 0)');
@@ -313,29 +237,24 @@
     ctx.closePath();
     ctx.fill();
 
-    // Exhaust pipe
     ctx.fillStyle = '#475569';
     ctx.fillRect(16, -29, 3, 12);
 
-    // Engine hood
     ctx.fillStyle = '#ef4444';
     ctx.beginPath();
     ctx.roundRect(4, -20, 24, 12, 3);
     ctx.fill();
 
-    // Cab
     ctx.fillStyle = '#dc2626';
     ctx.beginPath();
     ctx.roundRect(-18, -28, 23, 20, 4);
     ctx.fill();
 
-    // Cab window
     ctx.fillStyle = '#bae6fd';
     ctx.beginPath();
     ctx.roundRect(-14, -25, 15, 10, 2);
     ctx.fill();
 
-    // Beacon light (blinking amber)
     const blink = Math.sin(now * 0.015) > 0;
     ctx.fillStyle = blink ? '#f59e0b' : '#b45309';
     ctx.beginPath();
@@ -348,11 +267,9 @@
       ctx.fill();
     }
 
-    // Chassis bar
     ctx.fillStyle = '#334155';
     ctx.fillRect(-19, -9, 48, 4);
 
-    // Front plow arm & curved snow blade
     ctx.strokeStyle = '#64748b';
     ctx.lineWidth = 2.5;
     ctx.beginPath();
@@ -369,7 +286,6 @@
     ctx.closePath();
     ctx.fill();
 
-    // Snow pile carried inside the scoop (as particles!)
     for (let i = 0; i < tractor.scoopParticles.length; i++) {
       const sp = tractor.scoopParticles[i];
       ctx.beginPath();
@@ -378,7 +294,6 @@
       ctx.fill();
     }
 
-    // Wheels (rear big, front smaller)
     const drawWheel = (wx, wy, wr) => {
       ctx.save();
       ctx.translate(wx, wy);
@@ -415,10 +330,8 @@
     }
 
     ctx.clearRect(0, 0, width, height);
-    scanVisibleButtons(now);
     const light = isLightTheme();
 
-    // 1. Update & draw falling snowflakes
     for (let i = 0; i < flakes.length; i++) {
       const f = flakes[i];
       f.phase += 0.025;
@@ -428,24 +341,6 @@
       if (f.x < -5) f.x = width + 4;
       if (f.x > width + 5) f.x = -4;
 
-      // Check collision with top edge of visible buttons
-      let settledOnBtn = false;
-      for (let b = 0; b < visibleButtons.length; b++) {
-        const entry = visibleButtons[b];
-        const r = entry.rect;
-        if (f.y >= r.top - 1.5 && f.y <= r.top + 4.5 && f.x >= r.left + 3 && f.x <= r.right - 3) {
-          if (Math.random() < 0.55 && addSnowToButton(entry, f.x)) {
-            settledOnBtn = true;
-            break;
-          }
-        }
-      }
-      if (settledOnBtn) {
-        flakes[i] = spawnFlake(false);
-        continue;
-      }
-
-      // Check collision with ground snow
       const gIdx = Math.max(0, Math.min(groundHeights.length - 1, Math.floor(f.x / BIN_W)));
       const groundTop = height - 1 - (groundHeights[gIdx] || 0);
       if (f.y >= groundTop) {
@@ -457,23 +352,11 @@
       drawParticle(f.x, f.y, f.r, f.alpha, light);
     }
 
-    // 2. Draw accumulated snow particles on visible buttons
-    for (let b = 0; b < visibleButtons.length; b++) {
-      const { rect, store } = visibleButtons[b];
-      const parts = store.particles;
-      for (let p = 0; p < parts.length; p++) {
-        const pt = parts[p];
-        drawParticle(rect.left + pt.rx, rect.top + pt.ry, pt.r, pt.alpha, light);
-      }
-    }
-
-    // 3. Draw accumulated ground snow particles
     for (let i = 0; i < groundParticles.length; i++) {
       const gp = groundParticles[i];
       drawParticle(gp.x, gp.y, gp.r, gp.alpha, light);
     }
 
-    // 4. Update & draw splash particles (from button clicks or tractor plow)
     for (let i = splashParticles.length - 1; i >= 0; i--) {
       const sp = splashParticles[i];
       sp.x += sp.vx;
@@ -487,7 +370,6 @@
       }
     }
 
-    // 5. Update & draw mini-tractor clearing bottom snow
     updateTractor(now);
     drawTractor(now);
 
@@ -526,12 +408,6 @@
   window.SwaSnow = { setEnabled };
 
   window.addEventListener('resize', resize);
-  window.addEventListener('scroll', () => { lastBtnScan = 0; }, true);
-  document.addEventListener('click', (e) => {
-    const btn = e.target.closest?.('.keycap-btn, .tab-btn, .custom-select-trigger');
-    if (btn) shakeButtonSnow(btn);
-    lastBtnScan = 0;
-  }, true);
 
   function boot() {
     try {

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "antigravity-tg-bot"
-version = "1.3.1"
+version = "1.3.2"
 description = "Telegram Remote Controller & Task Runner for Antigravity"
 authors = [{ name = "Senior AI Software Engineer" }]
 dependencies = [

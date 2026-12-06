@@ -178,9 +178,22 @@
 
     const listRect = tablist.getBoundingClientRect();
     const btnRect = active.getBoundingClientRect();
-    const offsetX = btnRect.left - listRect.left;
-    pill.style.width = `${btnRect.width}px`;
-    pill.style.transform = `translateX(${offsetX}px)`;
+    const isVertical = document.body.classList.contains('nav-pos-left') || document.body.classList.contains('nav-pos-right');
+    if (isVertical) {
+      const offsetY = btnRect.top - listRect.top;
+      pill.style.width = `${btnRect.width}px`;
+      pill.style.height = `${btnRect.height}px`;
+      pill.style.top = '0px';
+      pill.style.left = '6px';
+      pill.style.transform = `translateY(${offsetY}px)`;
+    } else {
+      const offsetX = btnRect.left - listRect.left;
+      pill.style.height = '';
+      pill.style.top = '';
+      pill.style.left = '0px';
+      pill.style.width = `${btnRect.width}px`;
+      pill.style.transform = `translateX(${offsetX}px)`;
+    }
   }
 
   function switchTab(tabName) {
@@ -531,7 +544,65 @@
     return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   }
 
+  let lastTrackerData = null;
+  let calViewYear = new Date().getFullYear();
+  let calViewMonth = new Date().getMonth(); // 0..11
+
+  function renderTrackerCalendar(tracker) {
+    const wrap = $('#tracker-calendar-wrap');
+    const grid = $('#tracker-cal-grid');
+    const titleEl = $('#tracker-cal-month');
+    if (!wrap || !grid || !titleEl) return;
+    if (!tracker || !tracker.success) {
+      wrap.hidden = true;
+      return;
+    }
+    wrap.hidden = false;
+
+    const monthsRu = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
+    titleEl.textContent = `${monthsRu[calViewMonth]} ${calViewYear}`;
+
+    const resetMap = new Map();
+    (tracker.reset_dates || []).forEach((r) => {
+      if (!r || !r.date) return;
+      const list = resetMap.get(r.date) || [];
+      list.push(r.local || r.utc || '');
+      resetMap.set(r.date, list);
+    });
+
+    const today = new Date();
+    const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+    const predKey = tracker.predicted_date || '';
+
+    const firstDay = new Date(calViewYear, calViewMonth, 1);
+    const startOffset = (firstDay.getDay() + 6) % 7; // Mon=0..Sun=6
+    const daysInMonth = new Date(calViewYear, calViewMonth + 1, 0).getDate();
+
+    let html = '';
+    for (let i = 0; i < startOffset; i++) {
+      html += '<div class="tracker-cal-cell is-empty"></div>';
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+      const key = `${calViewYear}-${String(calViewMonth + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const resets = resetMap.get(key);
+      const isToday = key === todayKey;
+      const isPred = key === predKey && !resets;
+      const cls = [
+        'tracker-cal-cell',
+        resets ? 'is-reset-day' : '',
+        isPred ? 'is-predicted-day' : '',
+        isToday ? 'is-today' : '',
+      ].filter(Boolean).join(' ');
+      const title = resets
+        ? `Сброс квот: ${resets.join(', ')}`
+        : (isPred ? `Прогноз следующего сброса (${tracker.predicted_next_local || key})` : (isToday ? 'Сегодня' : key));
+      html += `<div class="${cls}" title="${escapeHtml(title)}">${d}</div>`;
+    }
+    grid.innerHTML = html;
+  }
+
   function renderQuotaTracker(tracker) {
+    lastTrackerData = tracker;
     const lineEl = $('#tracker-summary-line');
     const pillsEl = $('#tracker-stats-pills');
     const linkEl = $('#tracker-source-link');
@@ -539,6 +610,7 @@
     if (!tracker || !tracker.success) {
       lineEl.textContent = 'Данные трекера OpenTheRank временно недоступны.';
       pillsEl.innerHTML = '';
+      renderTrackerCalendar(null);
       return;
     }
     if (linkEl && tracker.url) linkEl.href = tracker.url;
@@ -553,6 +625,7 @@
       chips.push(`Недавние: ${tracker.recent_resets.slice(0, 3).map((r) => r.local || r.utc).join(', ')}`);
     }
     pillsEl.innerHTML = chips.map((c) => `<span class="pill-mini mono">${escapeHtml(c)}</span>`).join('');
+    renderTrackerCalendar(tracker);
   }
 
   async function loadQuotas() {
@@ -845,14 +918,18 @@
       );
 
       const autoPill = $('#autostart-pill');
+      const autoSw = $('#switch-autostart');
+      const enabled = Boolean(
+        typeof data.autostart === 'object' && data.autostart !== null
+          ? data.autostart.enabled
+          : (data.autostart ?? data.autostart_enabled)
+      );
       if (autoPill) {
-        const enabled = Boolean(
-          typeof data.autostart === 'object' && data.autostart !== null
-            ? data.autostart.enabled
-            : (data.autostart ?? data.autostart_enabled)
-        );
         autoPill.textContent = enabled ? 'Автозапуск: ВКЛ' : 'Автозапуск: ВЫКЛ';
         autoPill.classList.toggle('is-ok', enabled);
+      }
+      if (autoSw) {
+        setSwitchState(autoSw, enabled);
       }
     } catch (err) {
       showToast(`Ошибка загрузки настроек: ${err.message}`, 'error');
@@ -1030,6 +1107,38 @@
         loadAccounts();
       } catch (err) {
         showToast(`Ошибка захвата: ${err.message}`, 'error');
+      }
+    });
+
+    $('#btn-cal-prev')?.addEventListener('click', () => {
+      calViewMonth -= 1;
+      if (calViewMonth < 0) { calViewMonth = 11; calViewYear -= 1; }
+      renderTrackerCalendar(lastTrackerData);
+    });
+
+    $('#btn-cal-next')?.addEventListener('click', () => {
+      calViewMonth += 1;
+      if (calViewMonth > 11) { calViewMonth = 0; calViewYear += 1; }
+      renderTrackerCalendar(lastTrackerData);
+    });
+
+    $('#switch-autostart')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      const next = !isSwitchChecked(btn);
+      setSwitchState(btn, next);
+      try {
+        const res = await apiPost('/api/settings/autostart', { enabled: next });
+        const actual = Boolean(res.autostart?.enabled ?? next);
+        setSwitchState(btn, actual);
+        const autoPill = $('#autostart-pill');
+        if (autoPill) {
+          autoPill.textContent = actual ? 'Автозапуск: ВКЛ' : 'Автозапуск: ВЫКЛ';
+          autoPill.classList.toggle('is-ok', actual);
+        }
+        showToast(actual ? 'Автозапуск бота с Windows включён' : 'Автозапуск бота с Windows выключен');
+      } catch (err) {
+        setSwitchState(btn, !next);
+        showToast(`Ошибка автозапуска: ${err.message}`, 'error');
       }
     });
 
@@ -2034,8 +2143,21 @@
       root.style.setProperty('--lg-blur', `${prefs.blur ?? 12}px`);
       root.setAttribute('data-motion', prefs.motion || 'full');
 
+      const navEl = $('.tab-nav');
+      const headerInner = $('.header-inner');
+      const headerActions = $('.header-actions');
+      const pos = prefs.navPos || 'top';
       document.body.classList.remove('nav-pos-top', 'nav-pos-left', 'nav-pos-right', 'nav-pos-bottom');
-      document.body.classList.add(`nav-pos-${prefs.navPos || 'top'}`);
+      document.body.classList.add(`nav-pos-${pos}`);
+      if (navEl) {
+        if (pos === 'top' && headerInner) {
+          if (navEl.parentElement !== headerInner) {
+            headerInner.insertBefore(navEl, headerActions || null);
+          }
+        } else if (pos !== 'top' && navEl.parentElement !== document.body) {
+          document.body.appendChild(navEl);
+        }
+      }
       setTimeout(syncNavPill, 40);
 
       if ($('#swa-theme-mode')) { $('#swa-theme-mode').value = prefs.themeMode; refreshCustomSelect($('#swa-theme-mode')); }

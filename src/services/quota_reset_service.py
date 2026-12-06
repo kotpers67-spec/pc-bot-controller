@@ -83,12 +83,21 @@ def get_reset_tracker_data(force: bool = False) -> Dict[str, Any]:
         now_utc = datetime.now(timezone.utc)
         predicted_dt = (latest_dt + timedelta(days=median_gap_days)) if latest_dt else None
         recent_events: List[Dict[str, str]] = []
-        for raw in history_matches[-5:][::-1]:
+        reset_dates: List[Dict[str, Any]] = []
+        for raw in history_matches:
             dt = _parse_utc_date(raw)
-            recent_events.append({
-                "utc": raw,
-                "local": dt.astimezone().strftime("%d.%m.%Y %H:%M") if dt else raw,
+            if not dt:
+                continue
+            local_dt = dt.astimezone()
+            reset_dates.append({
+                "date": local_dt.strftime("%Y-%m-%d"),
+                "year": local_dt.year,
+                "month": local_dt.month,
+                "day": local_dt.day,
+                "utc": dt.strftime("%d.%m.%Y %H:%M UTC"),
+                "local": local_dt.strftime("%d.%m.%Y %H:%M"),
             })
+        recent_events = [{"utc": r["utc"], "local": r["local"]} for r in reset_dates[-5:][::-1]]
 
         result: Dict[str, Any] = {
             "success": True,
@@ -102,8 +111,10 @@ def get_reset_tracker_data(force: bool = False) -> Dict[str, Any]:
             "median_gap_days": median_gap_days,
             "longest_wait_days": longest_wait_days,
             "predicted_next_local": predicted_dt.astimezone().strftime("%d.%m.%Y %H:%M") if predicted_dt else "—",
+            "predicted_date": predicted_dt.astimezone().strftime("%Y-%m-%d") if predicted_dt else "",
             "predicted_eta": _format_delta(predicted_dt - now_utc) if predicted_dt else "—",
             "recent_resets": recent_events,
+            "reset_dates": reset_dates,
         }
         _cache_data = result
         _cache_ts = now_mono

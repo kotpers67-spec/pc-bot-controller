@@ -355,6 +355,22 @@
               <a id="tracker-source-link" href="https://opentherank.com/antigravity-reset/" target="_blank" rel="noopener noreferrer" class="keycap-btn" style="text-decoration:none; min-height:34px; padding:6px 12px; font-size:0.8rem;">OpenTheRank ↗</a>
             </div>
             <div id="tracker-stats-pills" style="display:flex; gap:8px; flex-wrap:wrap;"></div>
+            <div id="tracker-calendar-wrap" class="tracker-calendar" hidden>
+              <div class="tracker-cal-head">
+                <button type="button" class="keycap-btn" id="btn-cal-prev" style="min-height:28px; padding:3px 9px;" aria-label="Предыдущий месяц">‹</button>
+                <strong id="tracker-cal-month" class="mono" style="font-size:0.84rem;"></strong>
+                <button type="button" class="keycap-btn" id="btn-cal-next" style="min-height:28px; padding:3px 9px;" aria-label="Следующий месяц">›</button>
+              </div>
+              <div class="tracker-cal-weekdays mono">
+                <span>Пн</span><span>Вт</span><span>Ср</span><span>Чт</span><span>Пт</span><span>Сб</span><span>Вс</span>
+              </div>
+              <div id="tracker-cal-grid" class="tracker-cal-grid mono"></div>
+              <div class="tracker-cal-legend">
+                <span><i class="cal-dot is-reset"></i> Сброс квот</span>
+                <span><i class="cal-dot is-pred"></i> Прогноз следующего</span>
+                <span><i class="cal-dot is-today"></i> Сегодня</span>
+              </div>
+            </div>
           </div>
         </article>
       </div>
@@ -979,7 +995,7 @@
 
           <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
             <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; flex:1 1 420px;">
-              <span class="pill-mini mono" id="updater-version-pill">Версия: v1.3.1</span>
+              <span class="pill-mini mono" id="updater-version-pill">Версия: v1.3.2</span>
               <span class="pill-mini mono" id="updater-repo-label" title="Официальный репозиторий обновлений (изменение отключено)">GitHub: kotpers67-spec/pc-bot-controller</span>
               <button type="button" class="keycap-btn" id="btn-check-update" title="Загрузить список релизов и проверить обновления в GitHub">Проверить / Список версий</button>
               <select id="updater-version-select" class="recessed-select mono" style="min-width:170px;" hidden title="Выберите любую версию (новую для обновления или старую для отката)"></select>
@@ -1024,6 +1040,19 @@
           <div class="card-head">
             <h3 class="card-title">Подключение и .env</h3>
             <span class="pill-mini mono" id="autostart-pill">Автозапуск: —</span>
+          </div>
+
+          <div class="switch-row compact" style="margin-bottom: 10px;">
+            <div class="switch-copy">
+              <span class="switch-title">Автозапуск бота с Windows</span>
+              <span class="switch-desc">Запускать сервер и Telegram-бота при входе в систему</span>
+            </div>
+            <button type="button" role="switch" aria-checked="false" class="tactile-switch" id="switch-autostart" aria-label="Автозапуск бота с Windows">
+              <span class="switch-track">
+                <span class="switch-led" aria-hidden="true"></span>
+                <span class="switch-thumb" aria-hidden="true"></span>
+              </span>
+            </button>
           </div>
 
           <div class="form-group">

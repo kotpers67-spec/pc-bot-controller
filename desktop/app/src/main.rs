@@ -332,6 +332,26 @@ fn main() {
     #[cfg(target_os = "windows")]
     apply_rounded_corners(&window);
 
+    #[cfg(target_os = "windows")]
+    let hwnd_raw: isize = {
+        use tao::platform::windows::WindowExtWindows;
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetWindowLongW(hwnd: isize, index: i32) -> i32;
+            fn SetWindowLongW(hwnd: isize, index: i32, new_long: i32) -> i32;
+        }
+        const GWL_STYLE: i32 = -16;
+        const WS_MINIMIZEBOX: i32 = 0x0002_0000;
+        const WS_MAXIMIZEBOX: i32 = 0x0001_0000;
+        const WS_SYSMENU: i32 = 0x0008_0000;
+        let h = window.hwnd() as isize;
+        unsafe {
+            let st = GetWindowLongW(h, GWL_STYLE);
+            SetWindowLongW(h, GWL_STYLE, st | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU);
+        }
+        h
+    };
+
     let project_root = find_project_root();
     let local_ui = find_local_ui_html(project_root.as_deref());
     let mut backend_up = is_backend_reachable();
@@ -387,7 +407,38 @@ fn main() {
 
     let webview = builder
         .with_ipc_handler(move |req| {
-            match req.body().as_str() {
+            let cmd = req.body().as_str();
+            #[cfg(target_os = "windows")]
+            {
+                #[link(name = "user32")]
+                extern "system" {
+                    fn ReleaseCapture() -> i32;
+                    fn SendMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize;
+                    fn ShowWindow(hwnd: isize, cmd_show: i32) -> i32;
+                    fn IsZoomed(hwnd: isize) -> i32;
+                }
+                match cmd {
+                    "win_drag" => unsafe {
+                        ReleaseCapture();
+                        SendMessageW(hwnd_raw, 0x00A1, 2, 0);
+                    },
+                    "win_min" => unsafe {
+                        ShowWindow(hwnd_raw, 6);
+                    },
+                    "win_max" => unsafe {
+                        let sw = if IsZoomed(hwnd_raw) != 0 { 9 } else { 3 };
+                        ShowWindow(hwnd_raw, sw);
+                    },
+                    "win_close" => {
+                        unsafe { ShowWindow(hwnd_raw, 0); }
+                        std::process::exit(0);
+                    },
+                    _ => {}
+                }
+                return;
+            }
+            #[cfg(not(target_os = "windows"))]
+            match cmd {
                 "win_drag" => { let _ = ipc_proxy.send_event(UserEvent::WinDrag); }
                 "win_min" => { let _ = ipc_proxy.send_event(UserEvent::WinMin); }
                 "win_max" => { let _ = ipc_proxy.send_event(UserEvent::WinMax); }

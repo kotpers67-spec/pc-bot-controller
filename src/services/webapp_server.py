@@ -316,6 +316,7 @@ class WebAppServer:
         # Settings, logs, bot restart
         r.add_get("/api/settings", self.handle_settings_get)
         r.add_post("/api/settings", self.handle_settings_post)
+        r.add_post("/api/settings/autostart", self.handle_settings_autostart)
         r.add_post("/api/settings/reveal", self.handle_settings_reveal)
         r.add_get("/api/logs", self.handle_logs)
         r.add_post("/api/bot/restart", self.handle_bot_restart)
@@ -1223,6 +1224,61 @@ class WebAppServer:
             },
             "autostart": autostart,
         })
+
+    async def handle_settings_autostart(self, request: web.Request) -> web.Response:
+        data = await self._read_json(request)
+        enabled = bool(data.get("enabled", True))
+
+        def _apply() -> Dict[str, Any]:
+            startup_dir = Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+            lnk_path = startup_dir / f"{_TASK_NAME}.lnk"
+            if enabled:
+                startup_dir.mkdir(parents=True, exist_ok=True)
+                vbs = (_PROJECT_ROOT / "start_background.vbs").resolve()
+                target = str(vbs) if vbs.is_file() else str((_PROJECT_ROOT / "PCBotController.exe").resolve())
+                lnk_esc = str(lnk_path).replace("'", "''")
+                work_esc = str(_PROJECT_ROOT).replace("'", "''")
+                if vbs.is_file():
+                    vbs_arg = str(vbs).replace('"', '')
+                    ps = (
+                        f"$ws = New-Object -ComObject WScript.Shell; "
+                        f"$s = $ws.CreateShortcut('{lnk_esc}'); "
+                        f"$s.TargetPath = 'wscript.exe'; "
+                        f"$s.Arguments = '\"{vbs_arg}\"'; "
+                        f"$s.WorkingDirectory = '{work_esc}'; $s.Save()"
+                    )
+                else:
+                    ps = (
+                        f"$ws = New-Object -ComObject WScript.Shell; "
+                        f"$s = $ws.CreateShortcut('{lnk_esc}'); "
+                        f"$s.TargetPath = '{target.replace(chr(39), chr(39)*2)}'; "
+                        f"$s.WorkingDirectory = '{work_esc}'; $s.Save()"
+                    )
+                subprocess.run(
+                    ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
+                    capture_output=True,
+                    timeout=6,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            else:
+                if lnk_path.is_file():
+                    try:
+                        lnk_path.unlink()
+                    except Exception:
+                        pass
+                try:
+                    subprocess.run(
+                        ["schtasks", "/Delete", "/TN", _TASK_NAME, "/F"],
+                        capture_output=True,
+                        timeout=4,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+                except Exception:
+                    pass
+            return _check_autostart_status()
+
+        status = await asyncio.to_thread(_apply)
+        return web.json_response({"success": True, "autostart": status})
 
     async def handle_settings_post(self, request: web.Request) -> web.Response:
         data = await self._read_json(request)
